@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Veyra Browser
+Comment=Web browser
+Exec=veyra %U
+Icon=veyra
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;x-scheme-handler/veyra;
+StartupWMClass=veyra
