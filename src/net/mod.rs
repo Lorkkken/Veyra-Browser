@@ -60,7 +60,6 @@ pub fn engine_proxy() -> Option<SocketAddr> {
 /// у вкладок. Релея нет — curl идёт напрямую, как раньше.
 #[allow(dead_code)]
 pub fn route_curl(cmd: &mut std::process::Command) {
-
     if let Some(relay) = engine_proxy() {
         cmd.arg("--proxy").arg(format!("socks5h://{relay}"));
     }
