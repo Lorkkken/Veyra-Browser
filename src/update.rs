@@ -3,7 +3,6 @@ use crate::events::UserEvent;
 use serde::{Deserialize, Serialize};
 #[cfg(windows)]
 use std::{
-    path::Path,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
