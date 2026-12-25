@@ -7,7 +7,6 @@ use std::{
     time::{Duration, Instant},
 };
 use std::{
-    path::PathBuf,
     process::{Command, Stdio},
     sync::LazyLock,
     thread,
