@@ -58,7 +58,9 @@ pub fn engine_proxy() -> Option<SocketAddr> {
 /// пытается взять напрямую — и там, где магазин доступен только через прокси,
 /// «Установить в Veyra Browser» не работает. `socks5h`: имя сайта разрешает релей, как
 /// у вкладок. Релея нет — curl идёт напрямую, как раньше.
+#[allow(dead_code)]
 pub fn route_curl(cmd: &mut std::process::Command) {
+
     if let Some(relay) = engine_proxy() {
         cmd.arg("--proxy").arg(format!("socks5h://{relay}"));
     }

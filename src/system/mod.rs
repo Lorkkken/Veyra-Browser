@@ -83,6 +83,7 @@ pub fn is_installed() -> bool {
     std::env::current_exe().is_ok_and(|p| p.starts_with("/usr") || p.starts_with("/opt"))
 }
 
+#[allow(dead_code)]
 fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
