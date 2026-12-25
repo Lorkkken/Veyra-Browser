@@ -1,11 +1,10 @@
 //! Local version information. No update service is configured.
-#[cfg(target_os = "windows")]
-use std::path::PathBuf;
 use crate::events::UserEvent;
 use serde::{Deserialize, Serialize};
 #[cfg(windows)]
 use std::{
     path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 use std::{
