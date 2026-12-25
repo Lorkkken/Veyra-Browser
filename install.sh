@@ -1,7 +1,7 @@
 #!/bin/sh
 # Установка локально собранного Veyra Browser для текущего пользователя.
 set -eu
-root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 bin="$root/target/release/Veyra"
 [ -x "$bin" ] || { echo "Сначала выполните cargo build --release" >&2; exit 1; }
 prefix="${XDG_DATA_HOME:-$HOME/.local/share}"
