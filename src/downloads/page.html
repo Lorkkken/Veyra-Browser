@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en" data-theme="@theme@" data-view="@view@">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="/veyra-32.png" type="image/png">
+  <title>Downloads</title>
+  <style>
+    @colors@
+    :root { color-scheme: light; font: 14px/1.45 "Segoe UI Variable","Segoe UI", system-ui, sans-serif; --gap: 8px; }
+    :root[data-theme="dark"] { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--background); color: var(--text); }
+    main { max-width: 860px; padding: clamp(16px, 5vw, 48px); margin: auto; }
+    header, .actions { display: flex; align-items: center; gap: var(--gap); flex-wrap: wrap; }
+    header { justify-content: space-between; margin-bottom: 20px; }
+    h1 { margin: 0; font-size: 2rem; font-weight: 650; letter-spacing: -.025em; }
+    h2 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+    p { margin: 0; }
+    #empty, article { background: var(--surface); padding: 16px; border-radius: var(--card); }
+    article + article { margin-top: var(--gap); }
+    .details { margin-block: 4px; font-size: .9rem; }
+    progress { width: 100%; height: 8px; margin-block: var(--gap); accent-color: var(--primary); }
+    button {
+      font: inherit; font-weight: 600; min-height: 34px; padding: 4px 12px;
+      border: 0; border-radius: var(--pill); background: var(--container); color: var(--text); cursor: pointer;
+    }
+    button:hover { background: var(--hover); }
+    button:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+    #all { background: var(--primary); color: var(--on-primary); }
+    [hidden], [data-view="page"] #all, [data-view="page"] #close { display: none; }
+    [data-view="panel"] main { padding: 14px; }
+    [data-view="panel"] h1 { font-size: 1.4rem; }
+    [data-view="panel"] header { margin-bottom: 12px; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Downloads</h1>
+      <div class="actions">
+        <button id="all">All downloads</button>
+        <button id="close" aria-label="Close downloads panel">Close</button>
+      </div>
+    </header>
+    <p id="empty">No downloads yet.</p>
+    <section id="items" aria-label="Download history"></section>
+  </main>
+  <template id="row">
+    <article>
+      <h2></h2>
+      <p class="details"></p>
+      <progress aria-label="Download progress"></progress>
+      <div class="actions"></div>
+    </article>
+  </template>
+  <script>
+    const host = window.chrome.webview;
+    const items = document.getElementById('items');
+    const template = document.getElementById('row');
+    const rows = new Map();
+    const status = {
+      downloading: 'Downloading', paused: 'Paused', complete: 'Complete',
+      interrupted: 'Interrupted', cancelled: 'Cancelled'
+    };
+    const actions = [
+      ['pause', 'Pause'], ['resume', 'Resume'], ['cancel', 'Cancel'],
+      ['open', 'Open file'], ['folder', 'Open folder']
+    ];
+    const format = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+    const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    function bytes(count) {
+      let unit = 0;
+      const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+      while (count >= 1024 && unit < units.length - 1) { count /= 1024; unit++; }
+      return format.format(count) + ' ' + units[unit];
+    }
+    function duration(seconds) {
+      if (seconds < 60) return seconds + ' sec left';
+      if (seconds < 3600) return Math.ceil(seconds / 60) + ' min left';
+      return Math.ceil(seconds / 3600) + ' hr left';
+    }
+    function command(value) { host.postMessage(value); }
+    document.getElementById('all').onclick = () => command('all');
+    document.getElementById('close').onclick = () => command('close');
+    window.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && document.documentElement.dataset.view === 'panel') command('close');
+    });
+    function rowFor(item) {
+      if (rows.has(item.id)) return rows.get(item.id);
+      const row = template.content.firstElementChild.cloneNode(true);
+      for (const [action, label] of actions) {
+        const button = document.createElement('button');
+        button.dataset.action = action;
+        button.textContent = label;
+        button.onclick = () => command(action + ':' + item.id);
+        row.querySelector('.actions').append(button);
+      }
+      rows.set(item.id, row);
+      return row;
+    }
+    host.addEventListener('message', ({ data }) => {
+      document.documentElement.dataset.theme = data.theme;
+      document.getElementById('empty').hidden = data.items.length > 0;
+      const remaining = new Set(rows.keys());
+      let previous = null;
+      for (const item of data.items) {
+        const row = rowFor(item);
+        remaining.delete(item.id);
+        const title = row.querySelector('h2');
+        if (title.textContent !== item.name) title.textContent = item.name;
+        const details = [status[item.status], bytes(item.received) + (item.total ? ' / ' + bytes(item.total) : '')];
+        if (item.speed) details.push(bytes(item.speed) + '/s');
+        if (item.eta !== null) details.push(duration(item.eta));
+        if (document.documentElement.dataset.view === 'page' && item.started > 0 && item.started < 8640000000000) {
+          details.push(date.format(item.started * 1000));
+        }
+        const summary = row.querySelector('.details');
+        const text = details.join(' · ');
+        if (summary.textContent !== text) summary.textContent = text;
+        const progress = row.querySelector('progress');
+        progress.hidden = !['downloading', 'paused'].includes(item.status);
+        if (item.total) {
+          progress.max = item.total;
+          progress.value = item.received;
+        } else progress.removeAttribute('value');
+        for (const button of row.querySelectorAll('button')) button.hidden = !item[button.dataset.action];
+        const expected = previous ? previous.nextElementSibling : items.firstElementChild;
+        if (expected !== row) items.insertBefore(row, expected);
+        previous = row;
+      }
+      for (const id of remaining) { rows.get(id).remove(); rows.delete(id); }
+    });
+    window.addEventListener('pageshow', () => command('ready'));
+  </script>
+</body>
+</html>

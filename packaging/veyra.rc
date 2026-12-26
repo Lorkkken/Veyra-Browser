@@ -1,0 +1,32 @@
+// Expanded using Cargo package metadata by build.rs.
+1 ICON "assets/icons/veyra.ico"
+1 VERSIONINFO
+FILEVERSION @tuple@
+PRODUCTVERSION @tuple@
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x2L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Veyra Browser\0"
+      VALUE "ProductName", "Veyra Browser\0"
+      VALUE "CompanyName", "@company@\0"
+      VALUE "FileVersion", "@numeric@\0"
+      VALUE "ProductVersion", "@version@\0"
+      VALUE "OriginalFilename", "Veyra.exe\0"
+      VALUE "InternalName", "Veyra\0"
+      VALUE "LegalCopyright", "Copyright © 2026 @company@\0"
+      VALUE "Comments", "@description@\0"
+      VALUE "ReleaseChannel", "Beta\0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END

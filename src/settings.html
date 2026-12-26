@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en" data-theme="@theme@">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/veyra-32.png" type="image/png">
+<title>Настройки</title>
+<style>
+@colors@
+:root { color-scheme:light; font:14px/1.5 "Segoe UI Variable","Segoe UI",system-ui,sans-serif; --gap:8px }
+:root[data-theme=dark] { color-scheme:dark }
+* { box-sizing:border-box }
+body { margin:auto; max-width:860px; padding:clamp(16px,5vw,48px); color:var(--text); background:var(--background) }
+nav,.row,form { display:flex; flex-wrap:wrap; gap:var(--gap); align-items:center }
+article { background:var(--surface); padding:20px; border-radius:var(--card); margin-bottom:var(--gap) }
+h1 { font-size:2rem; font-weight:650; letter-spacing:-.025em }
+h2 { font-size:1.1rem; margin:0 0 12px }
+p,small,span,a { overflow-wrap:anywhere }
+a,output { color:var(--primary) }
+button,nav a,select,input { font:inherit; color:inherit; background:var(--container); border:0; border-radius:var(--input); padding:9px 16px; max-width:100% }
+button,nav a { cursor:pointer; font-weight:600; border-radius:var(--button); text-decoration:none }
+button:hover,nav a:hover { background:var(--hover) }
+.primary,[aria-current] { color:var(--on-primary); background:var(--primary) }
+.primary:hover,[aria-current]:hover { background:var(--primary-hover) }
+:focus-visible { outline:2px solid var(--primary); outline-offset:2px }
+.row { justify-content:space-between; margin-block:8px }
+.grow,input[type=url] { flex:1 1 240px; min-width:0 }
+small { display:block; color:var(--secondary) }
+input { accent-color:var(--primary) }
+output { display:block; margin-bottom:12px }
+dialog { width:min(360px,90vw); padding:24px; border:0; border-radius:var(--dialog); color:var(--text); background:var(--surface) }
+dialog::backdrop { background:rgb(0 0 0 / 38%) }
+dialog h2 { font-size:20px }
+.primary:active { background:var(--primary-pressed) }
+dialog form { justify-content:flex-end }
+#about dl { display:grid; grid-template-columns:max-content 1fr; gap:8px 24px }
+#about dd { margin:0; overflow-wrap:anywhere }
+#about dt { color:var(--secondary) }
+#about h2 { font-size:20px; margin:0 }
+</style>
+<nav><img src="/veyra-32.png" width="32" height="32" alt="Veyra"><a href="/">Настройки</a><a href="/bookmarks">Закладки</a><a href="/extensions">Дополнения</a><a href="/about">О браузере</a></nav>
+<h1></h1>
+<output id="status" role="status"></output>
+<section id="about" lang="ru" hidden>
+<article>
+<div class="row"><img src="/veyra-128.png" width="64" height="64" alt=""><h2 class="grow">Veyra Browser</h2></div>
+<p id="description" lang="en"></p>
+<dl>
+<dt>Версия</dt><dd id="version"></dd>
+<dt>Канал выпуска</dt><dd>Beta</dd>
+<dt>Автор и издатель</dt><dd id="author"></dd>
+<dt>Архитектура</dt><dd>x64 (x86_64)</dd>
+<dt>Microsoft WebView2</dt><dd id="engine"></dd>
+</dl>
+</article>
+<article>
+<h2>Лицензии</h2>
+<p>Copyright © 2026 Lorkken</p>
+<p>Автор не указал лицензию на распространение Veyra Browser. Условия лицензий сторонних компонентов приведены в файлах THIRD_PARTY_NOTICES.txt и RUST-LIBRARY.html в папке установки.</p>
+</article>
+</section>
+<section id="general" hidden>
+<article>
+<h2>Appearance and search</h2>
+<label class="row">Theme<select id="mode"><option>System</option><option>Light</option><option>Dark</option></select></label>
+<label class="row">Search engine<select id="provider"><option>Google</option><option>Bing</option><option>DuckDuckGo</option></select></label>
+</article>
+<article>
+<h2>Downloads</h2>
+<p>Save As will start in this folder when available.</p>
+<div class="row"><span id="folder" class="grow"></span><button id="choose">Choose folder</button><button id="reset">Reset</button></div>
+</article>
+<article>
+<h2>Clear browsing data</h2>
+<p>All time, across this WebView2 profile. Clearing site data can sign you out.</p>
+<form id="clear">
+<label><input id="cache" type="checkbox" checked>Disk cache</label>
+<label><input id="site" type="checkbox">Cookies and site data</label>
+<label><input id="history" type="checkbox">Browsing history</label>
+<button>Clear selected</button>
+</form>
+</article>
+<article>
+<h2>Site permissions</h2>
+<p>Enter the site origin, including its scheme and any custom port. Reload the site after changes.</p>
+<form id="rule">
+<input type="url" required id="origin" placeholder="https://example.org" aria-label="Site origin">
+<select id="kind" aria-label="Permission"><option>Camera</option><option>Microphone</option><option>Location</option><option>Notifications</option></select>
+<select id="state" aria-label="Decision"><option>Block</option><option>Allow</option><option>Default</option></select>
+<button class="primary">Apply</button>
+</form>
+<div id="rules"></div>
+</article>
+</section>
+<section lang="ru" id="bookmarks" hidden>
+<article>
+<form id="newGroup"><input id="groupName" maxlength="64" required placeholder="Название папки"><button>Создать папку</button>
+<button type="button" id="toggleBar"></button></form>
+<div id="groups" class="row"></div>
+<h2 id="editor">Новая закладка</h2>
+<form id="edit">
+<input id="name" maxlength="512" placeholder="Название" aria-label="Название закладки">
+<input id="url" type="url" required placeholder="https://example.org/" aria-label="Bookmark URL">
+<select id="group" aria-label="Папка"></select>
+<button class="primary">Сохранить</button><button type="reset">Отмена</button>
+</form>
+</article>
+<div id="saved"></div>
+</section>
+<section id="extensions" hidden>
+<article>
+<h2>Unpacked extensions</h2>
+<p>Choose a trusted folder containing manifest.json. Keep it in place. WebView2 supports a subset of extension APIs.</p>
+<button class="primary" id="install">Load unpacked</button>
+</article>
+<div id="installed"></div>
+</section>
+<dialog id="remove" aria-labelledby="question">
+<h2 id="question">Удалить закладку?</h2>
+<p id="target"></p>
+<form method="dialog"><button autofocus value="cancel">Отмена</button><button class="primary" value="delete">Удалить</button></form>
+</dialog>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+const current=Array.from(document.links).find(a=>a.pathname===location.pathname);
+current.setAttribute('aria-current','page');
+document.title=document.querySelector('h1').textContent=current.textContent;
+el(location.pathname.slice(1)||'general').hidden=false;
+const bridge=window.chrome.webview;
+function send(action,fields={}){
+  if(action!=='Ready') el('status').textContent='';
+  bridge.postMessage(JSON.stringify({action,...fields}));
+}
+function submit(id,fn){el(id).onsubmit=e=>{e.preventDefault();fn()}}
+function node(tag,text){const n=document.createElement(tag); n.textContent=text; return n}
+function button(text,fn){const b=node('button',text);b.onclick=fn;return b}
+function row(title,detail,...actions){
+  const card=document.createElement('article'), body=document.createElement('div');
+  card.className='row';body.className='grow';body.append(title,node('small',detail));
+  card.append(body,...actions);return card;
+}
+function list(id,items,render,empty){
+  el(id).replaceChildren(...(items.length?items.map(render):[node('p',empty)]));
+}
+el('mode').onchange=e=>send('Theme',{mode:e.target.value});
+el('provider').onchange=e=>send('Provider',{search:e.target.value});
+el('choose').onclick=()=>send('Folder');
+el('reset').onclick=()=>send('Reset');
+el('install').onclick=()=>send('Install');
+submit('clear',()=>{
+  const cache=el('cache').checked,site=el('site').checked,history=el('history').checked;
+  if(cache||site||history) send('Clear',{cache,site,history});
+  else el('status').textContent='Select data to clear.';
+});
+submit('rule',()=>send('Permission',{origin:el('origin').value,kind:el('kind').value,state:el('state').value}));
+let old=null,pending=null,items=[];
+el('toggleBar').onclick=()=>send('Bar');
+submit('newGroup',()=>send('Group',{name:el('groupName').value}));
+function editItem({title,url,group}){
+  old=url;pending=null;el('name').value=title;el('url').value=url;el('group').value=group;
+  el('editor').textContent='Изменить закладку';el('name').focus();
+}
+el('edit').onreset=()=>{old=pending=null;el('editor').textContent='Новая закладка'};
+submit('edit',()=>{
+  const address=el('url').value;
+  try{pending=new URL(address).href}
+  catch{el('status').textContent='Проверьте адрес закладки.';return}
+  send('Edit',{old,item:{title:el('name').value,url:pending,group:el("group").value}});
+});
+function bookmark(item,index){
+  const {title,url,group}=item;
+  const link=node('a',title);link.href=url;
+  const card=row(link,group?group+' · '+url:url,button('Изменить',()=>editItem(item)),button('Удалить',()=>{
+    const dialog=el('remove');
+    el('target').textContent=title;
+    dialog.returnValue='';
+    dialog.onclose=()=>{if(dialog.returnValue==='delete') send('Edit',{old:url})};
+    dialog.showModal();
+  }));
+  card.draggable=true;
+  card.ondragstart=e=>e.dataTransfer.setData('application/x-veyra-bookmark',String(index));
+  card.ondragover=e=>{if(e.dataTransfer.types.includes('application/x-veyra-bookmark'))e.preventDefault()};
+  card.ondrop=e=>{
+    e.preventDefault();
+    const from=e.dataTransfer.getData('application/x-veyra-bookmark');
+    if(from!=='')send('Reorder',{from:Number(from),to:index});
+  };
+  return card;
+}
+function extension({id,name,enabled}){
+  return row(node('strong',name),id,button(enabled?'Disable':'Enable',()=>send('Extension',{id,enabled:!enabled})),
+    button('Remove',()=>send('Extension',{id})));
+}
+function permission({origin,kind,state}){
+  return row(node('strong',origin),kind+' · '+state,button('Reset',()=>send('Permission',{origin,kind,state:'Default'})));
+}
+bridge.addEventListener('message',({data})=>{
+  if(typeof data.edit==='string'){
+    const item=items.find(b=>b.url===data.edit);
+    if(item)editItem(item);else if(!data.edit)el('groupName').focus();
+  }
+  if(data.error) el('status').textContent=data.error;
+  if(data.done){el('status').textContent='Operation completed.';send('Ready')}
+  if(data.permissions) list('rules',data.permissions,permission,'No saved exceptions for these permissions.');
+  if(data.extensions) list('installed',data.extensions,extension,'No user extensions installed.');
+  if(data.prefs){
+    document.documentElement.dataset.theme=data.theme;
+    const {mode,search,folder,bookmarks}=data.prefs;
+    if(!el('about').hidden){
+      for(const field of ['version','author','description','engine'])el(field).textContent=data.prefs[field]||'Недоступно';
+    }
+    if(!el('general').hidden){
+      el('mode').value=mode;el('provider').value=search;el('folder').textContent=folder||'System default';
+    }
+    if(!el('bookmarks').hidden){
+      items=bookmarks;
+      const {groups,hidden}=data.prefs;
+      const chosen=el('group').value;
+      el('group').replaceChildren(new Option('Панель закладок',''),...groups.map(g=>new Option(g,g)));
+      if(groups.includes(chosen))el('group').value=chosen;
+      if(groups.includes(el('groupName').value.trim()))el('newGroup').reset();
+      el('toggleBar').textContent=hidden?'Показать панель':'Скрыть панель';
+      el('groups').replaceChildren(...groups.map(g=>button('Удалить папку «'+g+'»',()=>send('RemoveGroup',{name:g}))));
+      list('saved',bookmarks,bookmark,'Нажмите звёздочку в адресной строке, чтобы добавить закладку.');
+      if(pending&&bookmarks.some(b=>b.url===pending))el('edit').reset();
+    }
+  }
+});
+send('Ready');
+</script>
+</html>
