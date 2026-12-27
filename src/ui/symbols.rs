@@ -1,45 +1,84 @@
-//! Google Material Symbols Outlined, Apache-2.0. See THIRD_PARTY_NOTICES.txt.
-// Converted from 24px SVGs to absolute move, line, quadratic and close commands.
-use windows::{
-    Win32::Graphics::Direct2D::{Common::*, *},
-    core::Result,
-};
-use windows_numerics::Vector2;
+//! Local Lucide SVG symbols, shared with the internal WebView2 pages.
+use windows::{Win32::Graphics::Direct2D::*, core::Result};
 
-#[rustfmt::skip]
-const PATHS:[&[i16];6]=[
-&[1,624,1440,3,522,1440,429,1404,3,336,1368,262,1298,3,166,1208,123,1085,3,80,962,80,830,3,80,674,156,577,3,232,480,378,480,3,406,480,431,485,3,456,490,482,500,2,960,678,2,1438,500,3,1464,490,1489,485,3,1514,480,1542,480,3,1688,480,1764,577,3,1840,674,1840,830,3,1840,962,1797,1085,3,1754,1208,1658,1298,3,1584,1368,1491,1404,3,1398,1440,1296,1440,3,1164,1440,1072,1380,2,980,1320,2,940,1320,2,848,1380,3,756,1440,624,1440,0,1,624,1280,3,698,1280,762,1245,3,826,1210,880,1160,2,1040,1160,3,1094,1210,1158,1245,3,1222,1280,1296,1280,3,1368,1280,1435,1255,3,1502,1230,1554,1178,3,1622,1110,1651,1018,3,1680,926,1680,830,3,1680,748,1646,693,3,1612,638,1538,640,3,1532,640,1494,648,2,960,848,2,426,648,3,416,644,405,642,3,394,640,382,640,3,308,640,274,694,3,240,748,240,830,3,240,928,269,1020,3,298,1112,368,1180,3,420,1230,486,1255,3,552,1280,624,1280,0,1,722,1160,3,796,1160,838,1127,3,880,1094,880,1036,3,880,938,751,849,3,622,760,478,760,3,404,760,362,793,3,320,826,320,884,3,320,982,449,1071,3,578,1160,722,1160,0,1,710,1040,3,634,1040,545,990,3,456,940,440,888,3,450,884,463,881,3,476,878,490,878,3,566,878,655,929,3,744,980,760,1032,3,750,1036,737,1038,3,724,1040,710,1040,0,1,1198,1162,3,1342,1162,1471,1072,3,1600,982,1600,884,3,1600,826,1559,792,3,1518,758,1442,758,3,1298,758,1169,848,3,1040,938,1040,1036,3,1040,1094,1082,1128,3,1124,1162,1198,1162,0,1,1210,1040,3,1196,1040,1184,1038,3,1172,1036,1162,1032,3,1178,980,1267,930,3,1356,880,1432,880,3,1446,880,1458,882,3,1470,884,1480,888,3,1464,940,1375,990,3,1286,1040,1210,1040,0,1,960,960,0],
-&[1,960,1680,3,684,1680,479,1497,3,274,1314,244,1040,2,408,1040,3,436,1248,593,1384,3,750,1520,960,1520,3,1194,1520,1357,1357,3,1520,1194,1520,960,3,1520,726,1357,563,3,1194,400,960,400,3,822,400,702,464,3,582,528,500,640,2,720,640,2,720,800,2,240,800,2,240,320,2,400,320,2,400,508,3,502,380,649,310,3,796,240,960,240,3,1110,240,1241,297,3,1372,354,1469,451,3,1566,548,1623,679,3,1680,810,1680,960,3,1680,1110,1623,1241,3,1566,1372,1469,1469,3,1372,1566,1241,1623,3,1110,1680,960,1680,0,1,1184,1296,2,880,992,2,880,560,2,1040,560,2,1040,928,2,1296,1184,2,1184,1296,0],
-&[1,960,1280,2,560,880,2,672,764,2,880,972,2,880,320,2,1040,320,2,1040,972,2,1248,764,2,1360,880,2,960,1280,0,1,480,1600,3,414,1600,367,1553,3,320,1506,320,1440,2,320,1200,2,480,1200,2,480,1440,2,1440,1440,2,1440,1200,2,1600,1200,2,1600,1440,3,1600,1506,1553,1553,3,1506,1600,1440,1600,2,480,1600,0],
-&[1,708,1346,2,960,1194,2,1212,1348,2,1146,1060,2,1368,868,2,1076,842,2,960,570,2,844,840,2,552,866,2,774,1060,2,708,1346,0,1,466,1680,2,596,1118,2,160,740,2,736,690,2,960,160,2,1184,690,2,1760,740,2,1324,1118,2,1454,1680,2,960,1382,2,466,1680,0,1,960,980,0],
-&[1,720,1200,2,720,720,2,1200,720,2,1200,1200,2,720,1200,0,1,880,1040,2,1040,1040,2,1040,880,2,880,880,2,880,1040,0,1,720,1680,2,720,1520,2,560,1520,3,494,1520,447,1473,3,400,1426,400,1360,2,400,1200,2,240,1200,2,240,1040,2,400,1040,2,400,880,2,240,880,2,240,720,2,400,720,2,400,560,3,400,494,447,447,3,494,400,560,400,2,720,400,2,720,240,2,880,240,2,880,400,2,1040,400,2,1040,240,2,1200,240,2,1200,400,2,1360,400,3,1426,400,1473,447,3,1520,494,1520,560,2,1520,720,2,1680,720,2,1680,880,2,1520,880,2,1520,1040,2,1680,1040,2,1680,1200,2,1520,1200,2,1520,1360,3,1520,1426,1473,1473,3,1426,1520,1360,1520,2,1200,1520,2,1200,1680,2,1040,1680,2,1040,1520,2,880,1520,2,880,1680,2,720,1680,0,1,1360,1360,2,1360,560,2,560,560,2,560,1360,2,1360,1360,0,1,960,960,0],
-&[1,880,1680,2,880,1200,2,1040,1200,2,1040,1360,2,1680,1360,2,1680,1520,2,1040,1520,2,1040,1680,2,880,1680,0,1,240,1520,2,240,1360,2,720,1360,2,720,1520,2,240,1520,0,1,560,1200,2,560,1040,2,240,1040,2,240,880,2,560,880,2,560,720,2,720,720,2,720,1200,2,560,1200,0,1,880,1040,2,880,880,2,1680,880,2,1680,1040,2,880,1040,0,1,1200,720,2,1200,240,2,1360,240,2,1360,400,2,1680,400,2,1680,560,2,1360,560,2,1360,720,2,1200,720,0,1,240,560,2,240,400,2,1040,400,2,1040,560,2,240,560,0]
-];
+macro_rules! native_icons {
+    ($($icon:ident => $name:literal),+ $(,)?) => {
+        #[derive(Clone, Copy)]
+        pub(crate) enum Icon { $($icon),+ }
+        const NAMES: &[&str] = &[$($name),+];
+    }
+}
+native_icons! {
+    Back => "arrow-left", Forward => "arrow-right", Reload => "rotate-cw",
+    Close => "x", Privacy => "shield-check", Plus => "plus", Minus => "minus",
+    Square => "square", Copy => "copy", Down => "chevron-down", Star => "star",
+    Download => "download", Menu => "menu", Puzzle => "puzzle", Search => "search",
+    Lock => "lock", Warning => "triangle-alert", Info => "info", Globe => "globe",
+    Folder => "folder", More => "chevrons-right", Private => "glasses",
+    History => "history", Library => "library", Cpu => "cpu", Settings => "settings",
+    Check => "check", External => "external-link", Pencil => "pencil", Trash => "trash-2",
+    NewFolder => "folder-plus", Panel => "panel-top", Ban => "ban", Restore => "rotate-ccw",
+}
 
-pub fn load(factory: &ID2D1Factory) -> Result<Vec<ID2D1PathGeometry>> {
-    PATHS
-        .iter()
-        .map(|data| unsafe {
-            let path = factory.CreatePathGeometry()?;
-            let sink = path.Open()?;
-            let mut words = data.iter().copied();
-            while let Some(op) = words.next() {
-                let mut point = || {
-                    Vector2::new(words.next().unwrap() as f32, words.next().unwrap() as f32)
-                        * (crate::theme::metrics::ICON / 1920.)
-                };
-                match op {
-                    0 => sink.EndFigure(D2D1_FIGURE_END_CLOSED),
-                    1 => sink.BeginFigure(point(), D2D1_FIGURE_BEGIN_FILLED),
-                    2 => sink.AddLine(point()),
-                    _ => sink.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
-                        point1: point(),
-                        point2: point(),
-                    }),
-                }
+pub struct Symbols {
+    pub paths: Vec<ID2D1PathGeometry>,
+    pub stroke: ID2D1StrokeStyle,
+}
+
+impl Symbols {
+    pub fn new(factory: &ID2D1Factory) -> Result<Self> {
+        let sprite = include_str!("../../assets/icons/lucide.svg");
+        let paths = NAMES
+            .iter()
+            .map(|name| {
+                let id = format!("id=\"lucide-{name}\"");
+                let path = sprite
+                    .lines()
+                    .find(|line| line.contains(&id))
+                    .and_then(|line| line.split_once(" d=\""))
+                    .and_then(|(_, data)| data.split_once('"'))
+                    .expect("native symbol missing in embedded Lucide sprite")
+                    .0;
+                super::vectors::geometry(factory, path)
+            })
+            .collect::<Result<_>>()?;
+        let stroke = unsafe {
+            factory.CreateStrokeStyle(
+                &D2D1_STROKE_STYLE_PROPERTIES {
+                    startCap: D2D1_CAP_STYLE_ROUND,
+                    endCap: D2D1_CAP_STYLE_ROUND,
+                    lineJoin: D2D1_LINE_JOIN_ROUND,
+                    miterLimit: 1.,
+                    ..Default::default()
+                },
+                None,
+            )?
+        };
+        Ok(Self { paths, stroke })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn native_paths_fit_the_lucide_viewbox() -> Result<()> {
+        unsafe {
+            let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let symbols = Symbols::new(&factory)?;
+            for (name, path) in NAMES.iter().zip(symbols.paths) {
+                let width = crate::theme::metrics::ICON_STROKE * 24. / crate::theme::metrics::ICON;
+                let r = path.GetWidenedBounds(width, &symbols.stroke, None, 0.01)?;
+                assert!(
+                    r.left >= 0. && r.top >= 0. && r.right <= 24. && r.bottom <= 24.,
+                    "{name}: {r:?}"
+                );
+                assert!(
+                    (r.left + r.right - 24.).abs() <= 4. && (r.top + r.bottom - 24.).abs() <= 4.,
+                    "{name}: {r:?}"
+                );
             }
-            sink.Close()?;
-            Ok(path)
-        })
-        .collect()
+        }
+        Ok(())
+    }
 }

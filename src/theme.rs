@@ -6,77 +6,110 @@ pub enum Mode {
     System,
     Light,
     Dark,
+    Veyra,
+}
+
+// Resolve System once per settings change, never during a paint.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Scheme {
+    #[default]
+    Light,
+    Dark,
+    Veyra,
 }
 
 impl Mode {
-    pub fn is_dark(self) -> bool {
+    pub fn resolve(self) -> Scheme {
         match self {
-            Self::Dark => true,
-            Self::Light => false,
+            Self::Veyra => Scheme::Veyra,
+            Self::Dark => Scheme::Dark,
+            Self::Light => Scheme::Light,
             Self::System => UISettings::new()
                 .and_then(|settings| settings.GetColorValue(UIColorType::Background))
-                .map_or(true, |color| color.G < 128),
+                .map_or(Scheme::Dark, |color| {
+                    if color.G < 128 {
+                        Scheme::Dark
+                    } else {
+                        Scheme::Light
+                    }
+                }),
+        }
+    }
+}
+
+impl Scheme {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+            Self::Veyra => "veyra",
+        }
+    }
+    pub fn palette(self) -> &'static Palette {
+        match self {
+            Self::Light => &LIGHT,
+            Self::Dark => &DARK,
+            Self::Veyra => &VEYRA,
         }
     }
 }
 
 pub type Color = u32;
-
-// Window, strip, toolbar, inactive tabs and bookmarks share background.
-// Search uses address. Dialog uses surface. Accent, focus and indicator use primary.
-// Selection uses primary_container.
 macro_rules! palette {
-    ($($name:ident: $dark:expr, $light:expr,)+) => {
+    ($($name:ident: $dark:expr, $light:expr, $veyra:expr,)+) => {
+        #[derive(Clone, Copy, PartialEq, Debug)]
         pub struct Palette { $(pub $name: Color,)+ }
         pub const DARK: Palette = Palette { $($name:$dark,)+ };
         pub const LIGHT: Palette = Palette { $($name:$light,)+ };
+        pub const VEYRA: Palette = Palette { $($name:$veyra,)+ };
         impl Palette {
-            pub fn transition(dark:f32)->Self {
-                Self { $($name:crate::animation::mix(LIGHT.$name,DARK.$name,dark),)+ }
+            pub fn transition(&self, to:&Self, progress:f32)->Self {
+                Self { $($name:crate::animation::mix(self.$name,to.$name,progress),)+ }
             }
         }
     };
 }
 palette! {
-    background: 0x080809, 0xF5F4F8,
-    content: 0x0D0D0F, 0xFCFBFF,
-    address: 0x141416, 0xEBE9F0,
-    active_tab: 0x222225, 0xE6E3ED,
-    surface: 0x1C1C1E, 0xF0EDF5,
-    container: 0x222225, 0xEAE7F0,
-    high: 0x29292D, 0xE1DEE8,
-    hover: 0x29292D, 0xE2DFE9,
-    pressed: 0x343438, 0xD6D2E0,
-    primary: 0xB5A4FF, 0x6750A4,
-    primary_hover: 0xC5B8FF, 0x594393,
-    primary_pressed: 0x9D89EB, 0x4F378B,
-    primary_container: 0x44357C, 0xEADDFF,
-    on_primary: 0x201443, 0xFFFFFF,
-    on_container: 0xE8DEFF, 0x21005D,
-    logo: 0x44357C, 0x6750A4,
-    logo_text: 0xD1C4FF, 0xFFFFFF,
-    text: 0xE8E6EF, 0x1D1B20,
-    secondary: 0x8C8998, 0x625F69,
-    disabled: 0x5F5D68, 0x98949F,
-    icon: 0xB5B2C0, 0x625F69,
-    outline: 0x303035, 0xCAC5D2,
-    subtle: 0x202024, 0xE0DCE6,
-    success: 0x81C995, 0x287D46,
-    warning: 0xF2C879, 0x926000,
-    error: 0xF28B82, 0xBA1A1A,
+    //             Dark      Light     Veyra
+    background: 0x050505, 0xF5F5F7, 0x14141F,
+    address: 0x141414, 0xFFFFFF, 0x1C1D2D,
+    address_focus: 0x202020, 0xFFFFFF, 0x292B40,
+    active_tab: 0x202020, 0xFFFFFF, 0x292B40,
+    surface: 0x141414, 0xFFFFFF, 0x1C1D2D,
+    container: 0x202020, 0xF5F5F7, 0x292B40,
+    hover: 0x292929, 0xEDEDF2, 0x32354D,
+    pressed: 0x353535, 0xDFDFE9, 0x3D405A,
+    primary: 0xB9A5F5, 0x6750A4, 0xA5A3D9,
+    primary_hover: 0xC5B8FF, 0x594393, 0xB5B3E3,
+    primary_pressed: 0x9D89EB, 0x4F378B, 0x9694C9,
+    primary_container: 0x44357C, 0xEADDFF, 0x414264,
+    on_primary: 0x201443, 0xFFFFFF, 0x14141F,
+    on_container: 0xE8DEFF, 0x21005D, 0xE4E2F0,
+    text: 0xE6E1E9, 0x202027, 0xE4E2F0,
+    secondary: 0xA8A5AF, 0x625F69, 0xA1A3BA,
+    disabled: 0x77747F, 0x85838F, 0x74768F,
+    icon: 0xB8B5C0, 0x56545F, 0xB7B9CF,
+    outline: 0x303030, 0xD8D8E0, 0x383B52,
+    warning: 0xF2C879, 0x926000, 0xE3C397,
+    error: 0xF2B8B5, 0xBA1A1A, 0xE7B8BE,
+    progress_track: 0x35323D, 0xD6D2E0, 0x383B52,
 }
-pub fn palette(dark: bool) -> &'static Palette {
-    if dark { &DARK } else { &LIGHT }
-}
+pub const CLOSE_HOVER: Color = 0xC42B1C;
+pub const ON_CLOSE: Color = 0xFFFFFF;
 
 pub mod radius {
     pub const SMALL: f32 = 6.;
     pub const CONTROL: f32 = 8.;
     pub const CONTENT: f32 = 10.;
     pub const MENU: f32 = 12.;
-    pub const PANEL: f32 = 14.;
-    pub const ADDRESS: f32 = 17.;
-    pub const CSS: &str = ":root{--card:16px;--dialog:20px;--input:12px;--button:10px;--pill:999px;--search:22px;--logo-radius:16px;--customize:20px}";
+    pub const PANEL: f32 = MENU;
+    pub const ADDRESS: f32 = 18.;
+    pub fn css() -> String {
+        use super::metrics::{ICON, ICON_STROKE, TOOL_WIDTH};
+        format!(
+            ":root{{--icon-size:{ICON}px;--stroke:{ICON_STROKE}px;--target:{TOOL_WIDTH}px;--card:{MENU}px;--dialog:20px;--input:12px;--button:{CONTROL}px;--control:{CONTROL}px;--pill:999px;--search:22px;--logo-radius:16px;--customize:20px}}"
+        )
+    }
 }
 
 pub mod metrics {
@@ -84,11 +117,11 @@ pub mod metrics {
     pub const BASE_DPI: f32 = 96.;
     pub const MIN_WIDTH: f32 = 560.;
     pub const MIN_HEIGHT: f32 = 260.;
-    pub const DOWNLOAD_PANEL_WIDTH: f32 = 400.;
-    pub const DOWNLOAD_PANEL_HEIGHT: f32 = 420.;
+    pub const DOWNLOAD_PANEL_WIDTH: f32 = 380.;
+    pub const DOWNLOAD_PANEL_HEIGHT: f32 = 440.;
     pub const WIDTH: f32 = 1200.;
     pub const HEIGHT: f32 = 800.;
-    pub const STRIP: f32 = 40.;
+    pub const STRIP: f32 = 42.;
     pub const TOOLBAR: f32 = 44.;
     pub const BAR: f32 = 28.;
     pub const HEADER: f32 = STRIP + TOOLBAR;
@@ -100,26 +133,30 @@ pub mod metrics {
     pub const XXL: f32 = 32.;
     pub const GAP: f32 = XS;
     pub const EDGE: f32 = S;
-    pub const BUTTON: f32 = XXL;
-    pub const STEP: f32 = BUTTON + GAP;
+    pub const TOOL_WIDTH: f32 = 28.;
+    pub const TOOL_HEIGHT: f32 = TOOL_WIDTH;
+    pub const TOOL_GAP: f32 = GAP;
+    pub const TOOL_STEP: f32 = TOOL_WIDTH + TOOL_GAP;
     pub const CAPTION: f32 = 46.;
-    pub const TAB_START: f32 = EDGE;
-    pub const MIN_TAB_WIDTH: f32 = 48.;
+    pub const TAB_START: f32 = S;
+    pub const MIN_TAB_WIDTH: f32 = 60.;
     pub const MAX_TAB_WIDTH: f32 = 240.;
-    pub const TAB_WIDTH: f32 = 180.;
-    pub const TAB_HEIGHT: f32 = XXL;
-    pub const NEW_TAB: f32 = 28.;
-    pub const TAB_CLOSE: f32 = 20.;
+    pub const TAB_WIDTH: f32 = 192.;
+    pub const TAB_HEIGHT: f32 = 36.;
+    pub const NEW_TAB: f32 = XXL;
+    pub const TAB_CLOSE: f32 = TOOL_WIDTH;
+    pub const TAB_CLOSE_ICON: f32 = 10.;
     pub const INDICATOR: f32 = 2.;
-    pub const ADDRESS_HEIGHT: f32 = 34.;
+    pub const ADDRESS_HEIGHT: f32 = 36.;
+    pub const ADDRESS_MARGIN: f32 = M;
+    pub const ADDRESS_ICON: f32 = ICON;
     pub const TEXT: f32 = 13.;
     pub const LABEL: f32 = 12.;
-    pub const ICON: f32 = 18.;
+    pub const ICON: f32 = 14.;
     pub const FAVICON: f32 = L;
-    pub const SMALL_ICON: f32 = 14.;
-    pub const SYSTEM_ICON: f32 = 10.;
+    pub const ICON_STROKE: f32 = 1.5;
     pub const DIVIDER: f32 = 1.;
     pub const MENU_WIDTH: f32 = 240.;
-    pub const MENU_PAD: f32 = 6.;
+    pub const MENU_PAD: f32 = S;
     pub const MENU_ROW: f32 = 36.;
 }

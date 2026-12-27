@@ -70,6 +70,14 @@ thread_local! {
 pub fn owns(hwnd: HWND) -> bool {
     !hwnd.is_invalid() && WINDOW.get() == hwnd
 }
+pub fn refresh() {
+    let hwnd = WINDOW.get();
+    if owns(hwnd) {
+        unsafe {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+    }
+}
 pub fn close() {
     let hwnd = WINDOW.get();
     if owns(hwnd) {
@@ -78,11 +86,43 @@ pub fn close() {
         }
     }
 }
+pub fn suggestions(owner: HWND, values: &[String]) -> Result<()> {
+    let rows = values
+        .iter()
+        .enumerate()
+        .map(|(i, value)| {
+            Row::new(
+                value,
+                crate::ui::symbols::Icon::Search,
+                Action::Suggestion(i),
+            )
+        })
+        .collect();
+    show(owner, rows, false)
+}
+pub fn suggesting() -> bool {
+    MENU.with_borrow(|slot| {
+        slot.as_ref()
+            .is_some_and(|m| matches!(m.rows[0].action, Action::Suggestion(_)))
+    })
+}
+pub fn selected() -> Option<usize> {
+    MENU.with_borrow(|slot| slot.as_ref()?.hot)
+}
+pub fn step(down: bool) {
+    MENU.with_borrow_mut(|slot| {
+        if let Some(m) = slot {
+            m.step(down)
+        }
+    });
+    tick(WINDOW.get());
+}
 fn show(owner: HWND, rows: Vec<Row>, main: bool) -> Result<()> {
     close();
     if rows.is_empty() {
         return Ok(());
     }
+    let suggest = matches!(rows[0].action, Action::Suggestion(_));
     let dpi = frame::dpi(owner);
     let px = |v| pixels(v, dpi);
     let width = px(MENU_WIDTH);
@@ -103,7 +143,11 @@ fn show(owner: HWND, rows: Vec<Row>, main: bool) -> Result<()> {
             }
             REGISTERED.set(true)
         }
-        if main {
+        if suggest {
+            anchor.x = px(chrome::layout(owner).address.left);
+            anchor.y = px(HEADER);
+            let _ = ClientToScreen(owner, &mut anchor);
+        } else if main {
             anchor.x = frame::client(owner).right - px(EDGE) - width;
             anchor.y = px(HEADER);
             let _ = ClientToScreen(owner, &mut anchor);
@@ -132,7 +176,13 @@ fn show(owner: HWND, rows: Vec<Row>, main: bool) -> Result<()> {
             .y
             .clamp(work.top, (work.bottom - height).max(work.top));
         let hwnd = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOOLWINDOW,
+            WS_EX_LAYERED
+                | WS_EX_TOOLWINDOW
+                | if suggest {
+                    WS_EX_NOACTIVATE
+                } else {
+                    WINDOW_EX_STYLE::default()
+                },
             class,
             w!("Меню"),
             WS_POPUP,
@@ -180,7 +230,7 @@ fn show(owner: HWND, rows: Vec<Row>, main: bool) -> Result<()> {
             s.hovered = None;
         });
         tick(hwnd);
-        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = ShowWindow(hwnd, if suggest { SW_SHOWNOACTIVATE } else { SW_SHOW });
         let _ = UpdateWindow(hwnd);
     }
     Ok(())
@@ -205,9 +255,9 @@ fn tick(hwnd: HWND) {
         let m = menu.as_mut()?;
         let now = Instant::now();
         let ms = if m.closing {
-            animation::COLOR
+            animation::POPUP_CLOSE
         } else {
-            animation::MEDIUM
+            animation::POPUP_OPEN
         };
         let t = if m.animate {
             now.duration_since(m.start).as_secs_f32() * 1000. / ms as f32
@@ -248,14 +298,14 @@ fn tick(hwnd: HWND) {
             hwnd,
             None,
             pos.x,
-            pos.y - pixels(GAP * (1. - alpha), frame::dpi(hwnd)),
+            pos.y - pixels(animation::POPUP_OFFSET * (1. - alpha), frame::dpi(hwnd)),
             0,
             0,
             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
         );
         let _ = InvalidateRect(Some(hwnd), None, false);
         if running {
-            if SetTimer(Some(hwnd), 1, animation::FRAME, None) == 0 {
+            if !super::frame_clock::request(hwnd, 1) {
                 MENU.with_borrow_mut(|m| {
                     if let Some(m) = m {
                         m.animate = false;
@@ -264,7 +314,7 @@ fn tick(hwnd: HWND) {
                 tick(hwnd)
             }
         } else {
-            let _ = KillTimer(Some(hwnd), 1);
+            super::frame_clock::cancel(hwnd, 1);
         }
     }
 }
@@ -294,12 +344,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let _ = EndPaint(hwnd, &ps);
         },
         WM_DESTROY => {
+            super::frame_clock::cancel(hwnd, 1);
             WINDOW.take();
             if let Some(m) = MENU.take() {
                 chrome::update(m.owner, |s| s.menu_open = false);
             }
         }
-        WM_TIMER => tick(hwnd),
+        WM_TIMER => {
+            super::frame_clock::cancel(hwnd, 1);
+            tick(hwnd);
+        }
         WM_ACTIVATE if wp.0 as u16 == WA_INACTIVE as u16 => dismiss(),
         WM_DPICHANGED | WM_CLOSE => close(),
         WM_KEYDOWN if wp.0 == 27 => dismiss(),

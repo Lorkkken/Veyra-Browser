@@ -1,0 +1,8 @@
+.home-view { background-position:center; background-size:cover }
+.home-view [hidden] { display:none!important }
+.home-view time { display:block; font-variant-numeric:tabular-nums; line-height:1.2; overflow-wrap:anywhere }
+.links-home { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin-top:16px }
+.links-home:empty { display:none }
+.links-home a { color:var(--text); background:var(--surface); padding:8px 12px; border-radius:var(--control); max-width:100%; overflow-wrap:anywhere }
+.links-home a:hover { background:var(--hover) }
+.wallpaper .home-center { background:color-mix(in srgb,var(--surface) 80%,transparent); border-radius:var(--card); padding:16px }

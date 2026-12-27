@@ -36,18 +36,31 @@ pub fn start(hwnd: HWND, env: Environment, url: String) -> Result<()> {
     chrome::theme(hwnd, mode);
     chrome::measure(hwnd)?;
     ENV.set(Some(env));
-    let local = url == HOME;
+    super::updater::start(hwnd);
+    if let Some(index) = super::session::restore(hwnd)
+        && url == HOME
+    {
+        let local = UI.with_borrow(|s| local_page(&s.tabs.pages[index].url));
+        select(hwnd, index)?;
+        if !local {
+            reveal(hwnd);
+        }
+        return Ok(());
+    }
+    let local = local_page(&url);
     open(hwnd, usize::MAX, url)?;
     if !local {
         reveal(hwnd);
     }
     Ok(())
 }
+fn local_page(url: &str) -> bool {
+    url == HOME || crate::downloads::is_page(url) || crate::settings::internal(url)
+}
 fn reveal(hwnd: HWND) {
     unsafe {
         if !IsWindowVisible(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_SHOW);
-            // Populate the entire backing surface while the controller is still hidden.
+            // Paint the initialized header and content host before requesting visibility.
             use windows::Win32::Graphics::Gdi::*;
             let _ = RedrawWindow(
                 Some(hwnd),
@@ -55,6 +68,23 @@ fn reveal(hwnd: HWND) {
                 None,
                 RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN,
             );
+            let _ = ShowWindow(
+                hwnd,
+                if crate::settings::read(|p| p.session.as_ref().is_some_and(|s| s.maximized)) {
+                    SW_SHOWMAXIMIZED
+                } else {
+                    SW_SHOW
+                },
+            );
+            if crate::settings::read(|p| p.resume_once)
+                && let Err(e) = crate::settings::change(|p| {
+                    p.session = None;
+                    p.resume_once = false;
+                    Ok(())
+                })
+            {
+                super::report(hwnd, e);
+            }
         }
     }
 }
@@ -92,7 +122,15 @@ fn caption(hwnd: HWND) {
 fn show(hwnd: HWND) -> Result<()> {
     address::hide();
     UI.with_borrow_mut(|s| s.confirmation = false);
+    super::session::schedule(hwnd);
     caption(hwnd);
+    if let Some(id) = UI.with_borrow_mut(|s| {
+        let p = s.tabs.pages.get_mut(s.tabs.active)?;
+        std::mem::take(&mut p.deferred).then_some(p.id)
+    }) && let Some(env) = environment()
+    {
+        create_view(hwnd, id, env);
+    }
     chrome::invalidate(hwnd);
     if let Some(view) = engine() {
         resize(hwnd, &view)?;
@@ -113,13 +151,26 @@ pub(super) fn find_engine(id: usize) -> Option<Rc<Engine>> {
 pub(super) fn views() -> Vec<Rc<Engine>> {
     VIEWS.with_borrow(|views| views.values().cloned().collect())
 }
-pub fn update_theme(dark: bool) {
+pub(super) fn download_views() -> Vec<Rc<Engine>> {
+    UI.with_borrow(|state| {
+        VIEWS.with_borrow(|views| {
+            state
+                .tabs
+                .pages
+                .iter()
+                .filter(|page| page.url == crate::downloads::URL)
+                .filter_map(|page| views.get(&page.id).cloned())
+                .collect()
+        })
+    })
+}
+pub fn update_theme(scheme: crate::theme::Scheme) {
     let views = views();
     for view in views {
         if let Ok(url) = view.preferences_url() {
             let _ = view.background(&url, content::background());
         }
-        let _ = view.update_start_page_theme(dark);
+        let _ = view.update_start_page_theme(scheme);
     }
 }
 
@@ -140,15 +191,16 @@ pub fn select(hwnd: HWND, index: usize) -> Result<()> {
     shown
 }
 pub fn close(hwnd: HWND, index: usize) -> Result<()> {
-    let Some((id, current)) = UI.with_borrow_mut(|s| {
-        let id = s.tabs.pages.get(index)?.id;
+    let Some((page, current)) = UI.with_borrow_mut(|s| {
+        s.tabs.pages.get(index)?;
         let current = index == s.tabs.active;
-        s.tabs.close(index);
-        Some((id, current))
+        Some((s.tabs.close(index), current))
     }) else {
         return Ok(());
     };
-    let removed = VIEWS.with_borrow_mut(|views| views.remove(&id));
+    let removed = VIEWS.with_borrow_mut(|views| views.remove(&page.id));
+    chrome::close_tab(page);
+    super::session::schedule(hwnd);
     if active().is_none() {
         unsafe {
             PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))?;
@@ -188,6 +240,10 @@ pub fn open(hwnd: HWND, index: usize, url: String) -> Result<()> {
     }
     let id = UI.with_borrow_mut(|s| s.tabs.insert(index, url));
     show(hwnd)?;
+    create_view(hwnd, id, env);
+    Ok(())
+}
+fn create_view(hwnd: HWND, id: usize, env: Environment) {
     let result = env.create(content::host(), content::background(), move |result| {
         if let Err(error) = result.and_then(|view| attach(hwnd, id, view)) {
             failed(hwnd, id, error);
@@ -196,7 +252,6 @@ pub fn open(hwnd: HWND, index: usize, url: String) -> Result<()> {
     if let Err(error) = result {
         failed(hwnd, id, error);
     }
-    Ok(())
 }
 fn failed(hwnd: HWND, id: usize, error: windows::core::Error) {
     if let Some(index) = UI.with_borrow(|s| s.tabs.index(id)) {
@@ -210,8 +265,8 @@ fn attach(hwnd: HWND, id: usize, view: Engine) -> Result<()> {
         return Ok(());
     };
     view.install_internal_pages(
-        || UI.with_borrow(|s| s.dark),
-        move |message| super::preferences::queue(hwnd, id, message),
+        || UI.with_borrow(|s| s.scheme),
+        move |source, message| super::preferences::queue(hwnd, id, source, message),
         move |message, panel| {
             if active() == Some(id) && !panel {
                 super::download_ui::command(hwnd, message, false);
@@ -221,7 +276,7 @@ fn attach(hwnd: HWND, id: usize, view: Engine) -> Result<()> {
         },
     )?;
     view.downloads(move |request| super::download_ui::enqueue(hwnd, id, request))?;
-    view.restrict_navigation(move |url| {
+    view.restrict_navigation(&url, move |url| {
         if active() == Some(id)
             && unsafe { PostMessageW(Some(hwnd), OPEN_LINK, WPARAM(0), LPARAM(0)) }.is_ok()
         {
@@ -243,10 +298,8 @@ fn attach(hwnd: HWND, id: usize, view: Engine) -> Result<()> {
     )?;
     view.observe(
         move |url, document| {
-            if let Some(view) = find_engine(id) {
-                let _ = view.background(url, content::background());
-            }
             update(hwnd, id, |p| p.document(url, document));
+            super::session::schedule(hwnd);
             if active() == Some(id) {
                 caption(hwnd);
             }
@@ -259,14 +312,18 @@ fn attach(hwnd: HWND, id: usize, view: Engine) -> Result<()> {
         },
         move |nav| update(hwnd, id, |p| p.started(nav)),
         move |nav, success| {
+            let url = UI.with_borrow(|s| s.tabs.index(id).map(|i| s.tabs.pages[i].url.clone()));
+            if let Some((view, url)) = find_engine(id).zip(url) {
+                let _ = view.background(&url, content::background());
+                if success {
+                    crate::suggestions::visit(&url);
+                }
+            }
             let first = UI.with_borrow(|s| {
                 s.tabs
                     .index(id)
                     .is_some_and(|i| !s.tabs.pages[i].presentable)
             });
-            if first && active() == Some(id) {
-                reveal(hwnd);
-            }
             update(hwnd, id, |p| {
                 p.completed(nav, success);
                 p.presentable = true;
@@ -275,6 +332,7 @@ fn attach(hwnd: HWND, id: usize, view: Engine) -> Result<()> {
                 if let Some(view) = find_engine(id) {
                     let _ = resize(hwnd, &view);
                 }
+                reveal(hwnd);
                 if !address::editing()
                     && unsafe { GetForegroundWindow() } == hwnd
                     && let Some(view) = find_engine(id)
@@ -292,14 +350,15 @@ fn attach(hwnd: HWND, id: usize, view: Engine) -> Result<()> {
         return Ok(());
     }
     VIEWS.with_borrow_mut(|views| views.insert(id, view.clone()));
+    let local = local_page(&url);
     update(hwnd, id, |p| {
         p.ready = true;
-        p.presentable = url != HOME;
+        p.presentable |= !local;
     });
-    if url != HOME && active() == Some(id) {
+    if !local && active() == Some(id) {
         resize(hwnd, &view)?;
     }
-    if url != HOME
+    if !local
         && active() == Some(id)
         && !address::editing()
         && unsafe { GetForegroundWindow() } == hwnd

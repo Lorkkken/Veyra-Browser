@@ -41,26 +41,76 @@ impl Engine {
         }
         Ok(())
     }
-    pub fn clear(&self, cache: bool, site: bool, history: bool) -> Result<()> {
+    pub fn clear(
+        &self,
+        hwnd: windows::Win32::Foundation::HWND,
+        c: crate::privacy::Clear,
+    ) -> Result<()> {
         let mut mask = 0;
-        if cache {
-            mask |= COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE.0
+        for (on, kind) in [
+            (c.cache, COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE),
+            (c.site, COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_DOM_STORAGE),
+            (c.history, COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY),
+            (c.cookies, COREWEBVIEW2_BROWSING_DATA_KINDS_COOKIES),
+            (
+                c.downloads,
+                COREWEBVIEW2_BROWSING_DATA_KINDS_DOWNLOAD_HISTORY,
+            ),
+        ] {
+            if on {
+                mask |= kind.0
+            }
         }
-        if site {
-            mask |= COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE.0
-        }
-        if history {
-            mask |= COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY.0
-        }
+        let end = crate::updates::now() + 1;
+        let since = if c.hours == 0 {
+            0
+        } else {
+            end.saturating_sub(c.hours * 3600)
+        };
+        let view = self.view.clone();
+        let permissions = if c.permissions {
+            Some(self.user_profile::<ICoreWebView2Profile4>()?)
+        } else {
+            None
+        };
+        let finish = move |r: Result<()>| {
+            let result = r.and_then(|_| c.local(hwnd, since));
+            if result.is_ok()
+                && let Some(profile) = permissions
+            {
+                let target = profile.clone();
+                let owner = view.clone();
+                let started = unsafe {
+                    profile.GetNonDefaultPermissionSettings(
+                        &GetNonDefaultPermissionSettingsCompletedHandler::create(Box::new(
+                            move |result, list| match result
+                                .and_then(|_| list.ok_or_else(|| E_FAIL.into()))
+                            {
+                                Ok(list) => reset_rules(target, owner, list, 0),
+                                Err(e) => done(owner)(Err(e)),
+                            },
+                        )),
+                    )
+                };
+                return match started {
+                    Ok(()) => Ok(()),
+                    Err(e) => done(view)(Err(e)),
+                };
+            }
+            done(view)(result)
+        };
         if mask == 0 {
-            return Err(E_INVALIDARG.into());
+            return finish(Ok(()));
         }
+        let handler = ClearBrowsingDataCompletedHandler::create(Box::new(finish));
+        let profile = self.user_profile::<ICoreWebView2Profile2>()?;
+        let kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(mask);
         unsafe {
-            self.user_profile::<ICoreWebView2Profile2>()?
-                .ClearBrowsingData(
-                    COREWEBVIEW2_BROWSING_DATA_KINDS(mask),
-                    &ClearBrowsingDataCompletedHandler::create(Box::new(done(self.view.clone()))),
-                )
+            if since == 0 {
+                profile.ClearBrowsingData(kinds, &handler)
+            } else {
+                profile.ClearBrowsingDataInTimeRange(kinds, since as f64, end as f64, &handler)
+            }
         }
     }
     pub fn permission(&self, origin: &str, kind: &str, state: &str) -> Result<()> {
@@ -194,5 +244,41 @@ fn extension_rows(
             return Err(E_INVALIDARG.into());
         }
         Ok(Some(json!({"extensions":rows})))
+    }
+}
+
+fn reset_rules(
+    profile: ICoreWebView2Profile4,
+    view: ICoreWebView2,
+    list: ICoreWebView2PermissionSettingCollectionView,
+    index: u32,
+) -> Result<()> {
+    let target = profile.clone();
+    let owner = view.clone();
+    // Keep the enumerated snapshot alive until the last asynchronous callback.
+    let result = (|| unsafe {
+        let mut count = 0;
+        list.Count(&mut count)?;
+        if index >= count {
+            return done(view.clone())(Ok(()));
+        }
+        let item = list.GetValueAtIndex(index)?;
+        let mut kind = COREWEBVIEW2_PERMISSION_KIND_CAMERA;
+        item.PermissionKind(&mut kind)?;
+        let mut origin = PWSTR::null();
+        item.PermissionOrigin(&mut origin)?;
+        profile.SetPermissionState(
+            kind,
+            &HSTRING::from(take_pwstr(origin)),
+            COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
+            &SetPermissionStateCompletedHandler::create(Box::new(move |r| match r {
+                Ok(()) => reset_rules(target, owner, list, index + 1),
+                Err(e) => done(owner)(Err(e)),
+            })),
+        )
+    })();
+    match result {
+        Ok(()) => Ok(()),
+        Err(e) => done(view)(Err(e)),
     }
 }

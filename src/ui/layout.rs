@@ -14,7 +14,7 @@ pub enum Button {
     Back,
     Forward,
     Reload,
-    Security,
+    Privacy,
     Star,
     Downloads,
     Mark(usize),
@@ -55,25 +55,31 @@ impl Layout {
         let scale = dpi as f32 / BASE_DPI;
         let width = width_px as f32 / scale;
         let caption = width - CAPTION * 3.;
-        let space = (caption - TAB_START - STEP * 2.).max(1.);
-        let count = total
-            .max(1)
-            .min(((space + GAP) / (MIN_TAB_WIDTH + GAP)) as usize)
-            .max(1);
-        let first = (active + 1).saturating_sub(count);
+        let space = (caption - TAB_START - NEW_TAB - GAP).max(MIN_TAB_WIDTH);
+        let capacity = |space: f32| (space / (MIN_TAB_WIDTH + GAP)).floor().max(1.) as usize;
+        let overflow = total > capacity(space);
+        let space = if overflow {
+            space - NEW_TAB - GAP
+        } else {
+            space
+        };
+        let count = total.min(capacity(space));
+        let first = active
+            .min(total.saturating_sub(1))
+            .saturating_sub(count.saturating_sub(1));
         let tab_width =
-            ((space + GAP) / count as f32 - GAP).clamp(MIN_TAB_WIDTH, TAB_WIDTH.min(MAX_TAB_WIDTH));
+            (space / count.max(1) as f32 - GAP).clamp(MIN_TAB_WIDTH, TAB_WIDTH.min(MAX_TAB_WIDTH));
         let tab = rect(TAB_START, (STRIP - TAB_HEIGHT) / 2., tab_width, TAB_HEIGHT);
         let y = STRIP + TOOLBAR / 2.;
-        let address_x = EDGE + STEP * 3.;
-        let actions = width - EDGE - STEP * 4. + GAP;
+        let address_x = EDGE + TOOL_STEP * 3. - TOOL_GAP + ADDRESS_MARGIN;
+        let actions = width - EDGE - TOOL_STEP * 4. + TOOL_GAP;
         let address = rect(
             address_x,
             y - ADDRESS_HEIGHT / 2.,
-            actions - address_x - GAP,
+            actions - address_x - ADDRESS_MARGIN,
             ADDRESS_HEIGHT,
         );
-        let tool = |x| rect(x, y - BUTTON / 2., BUTTON, BUTTON);
+        let tool = |x| rect(x, y - TOOL_HEIGHT / 2., TOOL_WIDTH, TOOL_HEIGHT);
         let top = |x| rect(x, (STRIP - NEW_TAB) / 2., NEW_TAB, NEW_TAB);
         let system = |x| rect(x, 0., CAPTION, STRIP);
         let buttons = [
@@ -81,7 +87,7 @@ impl Layout {
             (
                 TabList,
                 if total > count {
-                    top(caption - STEP)
+                    top(caption - NEW_TAB - GAP)
                 } else {
                     Rect::default()
                 },
@@ -90,13 +96,13 @@ impl Layout {
             (Maximize, system(caption + CAPTION)),
             (Close, system(width - CAPTION)),
             (Back, tool(EDGE)),
-            (Forward, tool(EDGE + STEP)),
-            (Reload, tool(EDGE + STEP * 2.)),
-            (Star, tool(address.right - BUTTON - GAP)),
+            (Forward, tool(EDGE + TOOL_STEP)),
+            (Reload, tool(EDGE + TOOL_STEP * 2.)),
+            (Star, tool(address.right - TOOL_WIDTH - GAP)),
             (Downloads, tool(actions)),
-            (Security, tool(actions + STEP)),
-            (Extensions, tool(actions + STEP * 2.)),
-            (Menu, tool(width - EDGE - BUTTON)),
+            (Privacy, tool(actions + TOOL_STEP)),
+            (Extensions, tool(actions + TOOL_STEP * 2.)),
+            (Menu, tool(width - EDGE - TOOL_WIDTH)),
         ];
         Self {
             width,
@@ -112,24 +118,23 @@ impl Layout {
 
     pub fn address_text(&self) -> Rect {
         Rect {
-            left: self.address.left + M,
-            right: self.address.right - STEP - GAP,
+            left: self.address.left + M + ADDRESS_ICON + S,
+            right: self.address.right - TOOL_WIDTH - 2. * GAP,
             ..self.address
         }
     }
     pub fn bookmarks(&mut self, items: &[(Button, f32)]) {
         let mut x = EDGE;
         for (i, &(button, width)) in items.iter().enumerate() {
-            let reserve = if i + 1 == items.len() { 0. } else { XL + GAP };
+            let reserve = if i + 1 == items.len() { 0. } else { BAR + GAP };
             if x + width + reserve > self.width - EDGE {
                 self.bar.push((
                     Button::Overflow,
-                    rect(self.width - EDGE - XL, HEADER + (BAR - XL) / 2., XL, XL),
+                    rect(self.width - EDGE - BAR, HEADER, BAR, BAR),
                 ));
                 break;
             }
-            self.bar
-                .push((button, rect(x, HEADER + (BAR - XL) / 2., width, XL)));
+            self.bar.push((button, rect(x, HEADER, width, BAR)));
             x += width + GAP;
         }
         self.bar
@@ -156,26 +161,42 @@ impl Layout {
         self.first
             + (((x as f32 / self.scale - TAB_START) / (self.tab.right - self.tab.left + GAP))
                 as usize)
-                .min(self.count - 1)
+                .min(self.count.saturating_sub(1))
     }
     pub fn hit(&self, x: i32, y: i32) -> Option<Button> {
         let i = self.index(x);
         let r = self.tab_rect(i);
         let (x, y) = (x as f32 / self.scale, y as f32 / self.scale);
-        if x >= r.left && x < r.right && y >= r.top && y < r.bottom {
-            let close = Self::close(r);
-            return Some(
-                if x >= close.left && x < close.right && y >= close.top && y < close.bottom {
-                    Button::TabClose(i)
-                } else {
-                    Button::Tab(i)
-                },
-            );
+        if self.count > 0
+            && let Some(button) = Self::hit_tab(r, i, x, y)
+        {
+            return Some(button);
         }
+        self.hit_controls(x, y, self.buttons[0].1.left)
+    }
+
+    pub fn hit_tab(r: Rect, i: usize, x: f32, y: f32) -> Option<Button> {
+        contains(r, x, y).then(|| {
+            if r.right - r.left >= MIN_TAB_WIDTH * 0.75 && contains(Self::close(r), x, y) {
+                Button::TabClose(i)
+            } else {
+                Button::Tab(i)
+            }
+        })
+    }
+
+    pub fn hit_controls(&self, x: f32, y: f32, new_tab_x: f32) -> Option<Button> {
         self.buttons
             .iter()
             .chain(&self.bar)
-            .find(|(_, r)| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
+            .find(|(button, r)| {
+                let r = if *button == Button::NewTab {
+                    rect(new_tab_x, r.top, NEW_TAB, NEW_TAB)
+                } else {
+                    *r
+                };
+                contains(r, x, y)
+            })
             .map(|(button, _)| *button)
             .or_else(|| {
                 (x >= self.address.left
@@ -187,6 +208,10 @@ impl Layout {
     }
 }
 
+fn contains(rect: Rect, x: f32, y: f32) -> bool {
+    x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,7 +221,7 @@ mod tests {
         for dpi in [96, 120, 144, 192, 240] {
             let mut l = Layout::new(pixels(800., dpi), dpi, 50, 42);
             assert!((MIN_TAB_WIDTH..=MAX_TAB_WIDTH).contains(&(l.tab.right - l.tab.left)));
-            assert_eq!(l.address.bottom - l.address.top, 34.);
+            assert_eq!(l.address.bottom - l.address.top, 36.);
             let star = l
                 .buttons
                 .iter()
@@ -204,9 +229,9 @@ mod tests {
                 .unwrap()
                 .1;
             assert!(l.address_text().right <= star.left - GAP);
-            assert_eq!(l.address_text().left - l.address.left, 12.);
-            assert_eq!(HEADER + BAR, 112.);
-            assert_eq!(HEADER, 84.);
+            assert_eq!(l.address_text().left - l.address.left, M + ADDRESS_ICON + S);
+            assert_eq!(HEADER + BAR, 114.);
+            assert_eq!(HEADER, 86.);
             l.bookmarks(&(0..10).map(|i| (Button::Mark(i), 130.)).collect::<Vec<_>>());
             assert_eq!(l.bar[l.bar.len() - 2].0, Button::Overflow);
             assert_eq!(
@@ -219,9 +244,9 @@ mod tests {
             );
             assert_eq!(l.hit(pixels(EDGE, dpi), pixels(HEADER + BAR, dpi)), None);
             let one = Layout::new(pixels(800., dpi), dpi, 1, 0);
-            assert_eq!(one.tab.right - one.tab.left, 180.);
-            assert_eq!(one.tab.bottom - one.tab.top, 32.);
-            assert_eq!(one.buttons[0].1.right - one.buttons[0].1.left, 28.);
+            assert_eq!(one.tab.right - one.tab.left, 192.);
+            assert_eq!(one.tab.bottom - one.tab.top, 36.);
+            assert_eq!(one.buttons[0].1.right - one.buttons[0].1.left, 32.);
         }
     }
 
@@ -230,10 +255,23 @@ mod tests {
         for dpi in [96, 120, 144, 168, 192, 240, 288] {
             for width in [MIN_WIDTH - 20., WIDTH, 1920.] {
                 let layout = Layout::new(pixels(width, dpi), dpi, 1, 0);
-                assert!(layout.address.right - layout.address.left > BUTTON * 3.);
+                assert!(layout.address.right - layout.address.left > TOOL_WIDTH * 3.);
+                let tab = layout.tab_rect(0);
+                let close = Layout::close(tab);
+                assert_eq!(close.right - close.left, 28.);
+                assert_eq!(close.bottom - close.top, 28.);
+                assert_eq!(close.top + close.bottom, tab.top + tab.bottom);
+                assert_eq!(
+                    layout.hit(pixels(close.left + 14., dpi), pixels(STRIP / 2., dpi)),
+                    Some(Button::TabClose(0))
+                );
                 for (i, (button, r)) in layout.buttons.iter().enumerate() {
                     if *button == Button::TabList {
                         continue;
+                    }
+                    assert!(r.right - r.left >= 28. && r.bottom - r.top >= 28.);
+                    if r.top >= STRIP {
+                        assert_eq!(r.top + r.bottom, layout.address.top + layout.address.bottom);
                     }
                     assert!(r.left >= 0. && r.right <= layout.width && r.bottom <= HEADER);
                     assert_eq!(

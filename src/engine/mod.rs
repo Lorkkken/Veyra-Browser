@@ -128,6 +128,9 @@ impl Environment {
     }
 }
 
+#[cfg(test)]
+mod settings_test;
+
 pub mod download;
 mod events;
 pub use events::{ICON_BYTES, ICON_SIZE, brand_icon};
@@ -153,15 +156,27 @@ impl Engine {
         })
     }
 
-    pub fn restrict_navigation(&self, open: impl Fn(String) + 'static) -> Result<()> {
+    pub fn restrict_navigation(
+        &self,
+        initial: &str,
+        open: impl Fn(String) + 'static,
+    ) -> Result<()> {
+        // Only allow the initial local HTML navigation explicitly selected by the OS.
+        let local =
+            std::cell::Cell::new(initial.starts_with("file:///").then(|| initial.to_string()));
         // WebView2 owns handlers until Close. They never retain the controller.
         unsafe {
             let mut token = 0;
             self.view.add_NavigationStarting(
-                &NavigationStartingEventHandler::create(Box::new(|_, args| {
+                &NavigationStartingEventHandler::create(Box::new(move |_, args| {
                     let args = args.ok_or_else(|| Error::from_hresult(E_POINTER))?;
                     let mut uri = PWSTR::null();
-                    if args.Uri(&mut uri).is_err() || !navigation::is_web_url(&take_pwstr(uri)) {
+                    let initial = local.take();
+                    let ok = args.Uri(&mut uri).is_ok();
+                    let target = take_pwstr(uri);
+                    if !ok
+                        || (!navigation::is_web_url(&target) && initial.as_ref() != Some(&target))
+                    {
                         args.SetCancel(true)?;
                     }
                     Ok(())

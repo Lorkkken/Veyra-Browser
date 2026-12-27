@@ -29,10 +29,11 @@ ArchitecturesInstallIn64BitMode=x64os
 PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\{#AppName}
 DefaultGroupName={#AppName}
-DisableDirPage=no
+DisableDirPage=auto
 DisableProgramGroupPage=yes
 DisableWelcomePage=no
 UsePreviousAppDir=yes
+UsePreviousGroup=yes
 UsePreviousTasks=yes
 UninstallDisplayIcon={app}\{#AppExeName}
 UninstallDisplayName={#AppName} {#AppVersion}
@@ -74,6 +75,17 @@ Source: "..\dist\SECURITY.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\BUILD.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\PERFORMANCE.md"; DestDir: "{app}"; Flags: ignoreversion
+
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\VeyraHTML"; ValueType: string; ValueData: "Veyra Browser"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\VeyraHTML\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExeName}"" ""%1"""
+Root: HKCU; Subkey: "Software\VeyraBrowser\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#AppName}"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\VeyraBrowser\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Veyra web browser"
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "{#AppName}"; ValueData: "Software\VeyraBrowser\Capabilities"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\VeyraBrowser\Capabilities\URLAssociations"; ValueType: string; ValueName: "http"; ValueData: "VeyraHTML"
+Root: HKCU; Subkey: "Software\VeyraBrowser\Capabilities\URLAssociations"; ValueType: string; ValueName: "https"; ValueData: "VeyraHTML"
+Root: HKCU; Subkey: "Software\VeyraBrowser\Capabilities\FileAssociations"; ValueType: string; ValueName: ".htm"; ValueData: "VeyraHTML"
+Root: HKCU; Subkey: "Software\VeyraBrowser\Capabilities\FileAssociations"; ValueType: string; ValueName: ".html"; ValueData: "VeyraHTML"
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"

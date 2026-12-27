@@ -16,7 +16,7 @@ const HEADERS: &str = concat!(
     "X-Content-Type-Options: nosniff\r\n",
     "X-DNS-Prefetch-Control: off\r\n",
     "Referrer-Policy: no-referrer\r\n",
-    "Content-Security-Policy: default-src 'none'; img-src 'self'; script-src 'unsafe-inline'; ",
+    "Content-Security-Policy: default-src 'none'; img-src 'self' data:; script-src 'unsafe-inline'; ",
     "style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 );
 
@@ -40,10 +40,12 @@ pub(super) fn source_url(view: &ICoreWebView2) -> Result<String> {
 impl Engine {
     pub fn install_internal_pages(
         &self,
-        dark: fn() -> bool,
-        control: impl Fn(&str) + 'static,
+        scheme: fn() -> crate::theme::Scheme,
+        control: impl Fn(&str, &str) + 'static,
         download_command: impl Fn(&str, bool) + 'static,
     ) -> Result<()> {
+        #[cfg(test)]
+        super::settings_test::attach(self)?;
         // Serve the reserved origin in memory without exposing host objects.
         unsafe {
             let env = self.view.cast::<ICoreWebView2_2>()?.Environment()?;
@@ -66,13 +68,13 @@ impl Engine {
                         ("GET", url) if settings::internal(url) => (
                             200,
                             w!("OK"),
-                            new_tab::themed_html(include_str!("../settings.html"), dark()),
+                            new_tab::settings_html(scheme()),
                         ),
-                        ("GET", new_tab::URL) => (200, w!("OK"), new_tab::html(dark())),
+                        ("GET", new_tab::URL) => (200, w!("OK"), new_tab::html(scheme())),
                         ("GET", downloads::URL | downloads::PANEL) => (
                             200,
                             w!("OK"),
-                            downloads::html(dark(), uri == downloads::PANEL),
+                            downloads::html(scheme(), uri == downloads::PANEL),
                         ),
                         _ => (404, w!("Not Found"), String::new()),
                     };
@@ -127,13 +129,33 @@ impl Engine {
                     }
                     let message = take_pwstr(message);
                     if settings::internal(&source) {
-                        if message.len() < 65536 {
-                            control(&message)
+                        if message.len() < 65536
+                            || (source == settings::GENERAL
+                                && message.len() < 4_100_000
+                                && message.starts_with(r#"{"action":"Home","#))
+                        {
+                            control(&source, &message)
                         }
                     } else if downloads::is_page(&source) {
                         download_command(&message, source == downloads::PANEL);
                     } else if message == "ready" {
-                        view.PostWebMessageAsString(&HSTRING::from(new_tab::scheme(dark())))?;
+                        view.PostWebMessageAsString(&HSTRING::from(scheme().name()))?;
+                        view.PostWebMessageAsJson(&HSTRING::from(
+                            crate::home::payload().to_string(),
+                        ))?;
+                    } else if let Some(q) = message
+                        .strip_prefix("suggest:")
+                        .filter(|q| q.len() <= 16384)
+                    {
+                        let choices = crate::suggestions::suggest(q);
+                        view.PostWebMessageAsJson(&HSTRING::from(
+                            serde_json::json!({"query":q,"choices":choices}).to_string(),
+                        ))?;
+                    } else if let Some(q) =
+                        message.strip_prefix("forget:").filter(|q| q.len() <= 4096)
+                    {
+                        crate::suggestions::forget(Some(q))?;
+                        view.PostWebMessageAsString(w!("forgot"))?;
                     } else if let Some(input) = message
                         .strip_prefix("search:")
                         .filter(|input| input.len() <= 16_384)
@@ -163,6 +185,16 @@ impl Engine {
         Ok(())
     }
 
+    pub fn panel_motion(&self, opening: bool) -> Result<()> {
+        unsafe {
+            self.view.PostWebMessageAsString(if opening {
+                w!("panel-open")
+            } else {
+                w!("panel-close")
+            })
+        }
+    }
+
     pub fn restrict_panel(&self) -> Result<()> {
         use webview2_com::NavigationStartingEventHandler;
         unsafe {
@@ -185,11 +217,20 @@ impl Engine {
         }
     }
 
-    pub fn update_start_page_theme(&self, dark: bool) -> Result<()> {
+    pub fn update_home(&self) -> Result<()> {
         if source_url(&self.view)? == new_tab::URL {
             unsafe {
                 self.view
-                    .PostWebMessageAsString(&HSTRING::from(new_tab::scheme(dark)))?
+                    .PostWebMessageAsJson(&HSTRING::from(crate::home::payload().to_string()))?
+            }
+        }
+        Ok(())
+    }
+    pub fn update_start_page_theme(&self, scheme: crate::theme::Scheme) -> Result<()> {
+        if source_url(&self.view)? == new_tab::URL {
+            unsafe {
+                self.view
+                    .PostWebMessageAsString(&HSTRING::from(scheme.name()))?
             };
         }
         Ok(())

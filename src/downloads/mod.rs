@@ -19,8 +19,8 @@ pub fn is_page(url: &str) -> bool {
     matches!(url, URL | PANEL)
 }
 
-pub fn html(dark: bool, panel: bool) -> String {
-    crate::new_tab::themed_html(include_str!("page.html"), dark)
+pub fn html(scheme: crate::theme::Scheme, panel: bool) -> String {
+    crate::new_tab::themed_html(include_str!("page.html"), scheme)
         .replace("@view@", if panel { "panel" } else { "page" })
 }
 
@@ -36,7 +36,7 @@ pub enum Status {
     Cancelled,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Record {
     pub id: u64,
     pub path: PathBuf,
@@ -130,6 +130,35 @@ pub struct Manager {
 }
 
 impl Manager {
+    pub fn progress(&self) -> Option<f32> {
+        let (active, received, total) = self
+            .entries
+            .iter()
+            .filter(|entry| entry.record.status == Status::Downloading)
+            .fold((false, 0_f64, 0_f64), |(_, received, total), entry| {
+                let size = entry.record.total.unwrap_or(0);
+                (
+                    true,
+                    received + entry.record.received.min(size) as f64,
+                    total + size as f64,
+                )
+            });
+        active.then_some({
+            if total > 0. {
+                (received / total) as f32
+            } else {
+                0.
+            }
+        })
+    }
+
+    pub fn remove(&mut self, id: Option<u64>) -> bool {
+        let before = self.entries.len();
+        self.entries
+            .retain(|entry| entry.live.is_some() || id.is_some_and(|id| id != entry.record.id));
+        self.entries.len() != before
+    }
+
     pub fn load(path: PathBuf) -> std::io::Result<Self> {
         let records = match fs::File::open(&path) {
             Ok(file) => serde_json::from_reader::<_, Vec<Record>>(std::io::Read::take(
@@ -180,6 +209,15 @@ impl Manager {
         }
     }
 
+    pub fn clear_since(&mut self, since: u64) -> std::io::Result<()> {
+        if self.history.is_none() {
+            return Err(std::io::Error::other("История загрузок недоступна"));
+        }
+        self.entries
+            .retain(|e| e.live.is_some() || e.record.started < since);
+        self.save()?;
+        writer::flush()
+    }
     pub fn save(&self) -> std::io::Result<()> {
         let Some(path) = &self.history else {
             return Ok(());
@@ -188,18 +226,16 @@ impl Manager {
             .entries
             .iter()
             .take(HISTORY_LIMIT)
-            .map(|entry| &entry.record)
+            .map(|entry| entry.record.clone())
             .collect();
-        let temp = path.with_extension("tmp");
-        fs::write(&temp, serde_json::to_vec(&records)?)?;
-        fs::rename(&temp, path)
+        writer::submit(path, records)
     }
 
-    pub fn payload(&self, dark: bool, panel: bool) -> serde_json::Value {
+    pub fn payload(&self, scheme: crate::theme::Scheme, panel: bool) -> serde_json::Value {
         let items: Vec<_> = self
             .entries
             .iter()
-            .take(if panel { 4 } else { usize::MAX })
+            .take(if panel { 20 } else { usize::MAX })
             .map(|entry| {
                 let record = &entry.record;
                 let name = record
@@ -212,13 +248,78 @@ impl Manager {
                     "received":record.received,"total":record.total,"started":record.started,
                     "speed":entry.speed,"eta":entry.eta(),
                     "pause":record.status==Status::Downloading && entry.live.is_some(),
-                    "resume":entry.live.as_ref().is_some_and(|live|live.resumable),
+                    "resume":record.status==Status::Paused && entry.live.as_ref().is_some_and(|live|live.resumable),
+                    "retry":record.status==Status::Interrupted && entry.live.as_ref().is_some_and(|live|live.resumable),
                     "cancel":entry.live.is_some() && !entry.can_release(),
                     "open":record.status==Status::Complete && paths::can_open(&record.path),
-                    "folder":record.status==Status::Complete
+                    "folder":record.status==Status::Complete,
+                    "remove":entry.live.is_none()
                 })
             })
             .collect();
-        serde_json::json!({"theme":crate::new_tab::scheme(dark),"items":items})
+        serde_json::json!({"theme":scheme.name(),"items":items,
+            "clear":self.entries.iter().any(|entry| entry.live.is_none())})
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aggregate_progress_weights_active_downloads_and_ignores_unknown_sizes() {
+        let mut model = Manager::default();
+        let record = |id, status, received, total| {
+            Entry::new(
+                Record {
+                    id,
+                    status,
+                    received,
+                    total,
+                    path: PathBuf::new(),
+                    started: 0,
+                },
+                None,
+            )
+        };
+        assert_eq!(model.progress(), None);
+        model
+            .entries
+            .push_back(record(1, Status::Downloading, 200, None));
+        assert_eq!(model.progress(), Some(0.));
+        model
+            .entries
+            .push_back(record(2, Status::Downloading, 10, Some(100)));
+        model
+            .entries
+            .push_back(record(3, Status::Downloading, 190, Some(300)));
+        model
+            .entries
+            .push_back(record(4, Status::Paused, 500, Some(500)));
+        assert_eq!(model.progress(), Some(0.5));
+    }
+}
+
+mod writer;
+pub use writer::flush as flush_history;
+
+#[test]
+fn history_clear_keeps_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("keep.txt");
+    fs::write(&target, "data").unwrap();
+    let history = dir.path().join("records.json");
+    let rows = [10, 20].map(|started| Record {
+        id: started,
+        path: target.clone(),
+        started,
+        status: Status::Complete,
+        received: 4,
+        total: Some(4),
+    });
+    fs::write(&history, serde_json::to_vec(&rows).unwrap()).unwrap();
+    let mut model = Manager::load(history.clone()).unwrap();
+    model.clear_since(20).unwrap();
+    assert_eq!(Manager::load(history).unwrap().entries.len(), 1);
+    assert_eq!(fs::read(target).unwrap(), b"data");
 }

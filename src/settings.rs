@@ -6,14 +6,17 @@ use windows::{
     Win32::Foundation::{E_FAIL, E_INVALIDARG},
     core::{Error, Result},
 };
+type ArcVisits = Arc<Vec<(String, i64)>>;
 pub use writer::{WRITE_ERROR, flush, writer_window};
 
 pub const GENERAL: &str = "https://settings.veyra.invalid/";
+pub const VISITS: &str = "https://settings.veyra.invalid/visits";
+pub const PRIVACY: &str = "https://settings.veyra.invalid/privacy";
 pub const ABOUT: &str = "https://settings.veyra.invalid/about";
 pub const BOOKMARKS: &str = "https://settings.veyra.invalid/bookmarks";
 pub const EXTENSIONS: &str = "https://settings.veyra.invalid/extensions";
 pub fn internal(url: &str) -> bool {
-    matches!(url, GENERAL | BOOKMARKS | EXTENSIONS | ABOUT)
+    matches!(url, GENERAL | VISITS | PRIVACY | BOOKMARKS | EXTENSIONS | ABOUT)
 }
 
 #[derive(Default, Clone, Copy, Serialize, Deserialize)]
@@ -22,13 +25,19 @@ pub enum Search {
     Google,
     Bing,
     DuckDuckGo,
+    Yandex,
+    Brave,
+    Custom,
 }
 impl Search {
-    pub fn prefix(self) -> &'static str {
+    pub fn template(self, custom: &str) -> &str {
         match self {
-            Self::Google => "https://www.google.com/search?q=",
-            Self::Bing => "https://www.bing.com/search?q=",
-            Self::DuckDuckGo => "https://duckduckgo.com/?q=",
+            Self::Yandex => "https://yandex.ru/search/?text=%s",
+            Self::Brave => "https://search.brave.com/search?q=%s",
+            Self::Custom => custom,
+            Self::Google => "https://www.google.com/search?q=%s",
+            Self::Bing => "https://www.bing.com/search?q=%s",
+            Self::DuckDuckGo => "https://duckduckgo.com/?q=%s",
         }
     }
 }
@@ -45,10 +54,20 @@ pub struct Bookmark {
 #[serde(default)]
 pub struct Preferences {
     pub mode: Mode,
+    pub updates: crate::updates::Preferences,
+    pub resume_once: bool,
     pub search: Search,
+    pub custom: String,
+    pub session: Option<crate::window::session::SessionManager>,
+    pub home: crate::home::Home,
+    #[serde(skip)]
+    pub image: Arc<String>,
+    pub suggestions: bool,
+    pub history: crate::suggestions::SearchSuggestionProvider,
     pub folder: Option<PathBuf>,
     pub hide_bar: bool,
     pub groups: Vec<String>,
+    pub visits: ArcVisits,
     pub bookmarks: Vec<Bookmark>,
 }
 impl Preferences {
@@ -131,7 +150,30 @@ pub fn load(path: PathBuf) -> Result<Mode> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Preferences::default(),
         Err(e) => return Err(failure(e)),
     };
+    if !prefs.home.valid() {
+        prefs.home = Default::default();
+    }
+    if prefs.home.image {
+        let file = path.with_file_name("VeyraBackground.txt");
+        if let Ok(data) = fs::read_to_string(file)
+            && crate::home::valid_image(&data)
+        {
+            prefs.image = Arc::new(data);
+        } else {
+            prefs.home.image = false;
+        }
+    }
+    if !navigation::valid_template(&prefs.custom) {
+        prefs.custom.clear();
+        if matches!(prefs.search, Search::Custom) {
+            prefs.search = Search::Google
+        }
+    }
+    if !prefs.suggestions {
+        prefs.history = Default::default();
+    }
     prefs.folder = prefs.folder.filter(|p| local_path(p));
+    Arc::make_mut(&mut prefs.visits).retain(|(url, _)| navigation::is_web_url(url));
     prefs.bookmarks.retain(|b| navigation::is_web_url(&b.url));
     for item in &mut prefs.bookmarks {
         if item.icon.len() != crate::engine::ICON_BYTES {
@@ -145,6 +187,22 @@ pub fn load(path: PathBuf) -> Result<Mode> {
     DATA.set((Some(path), Arc::new(prefs)));
     Ok(mode)
 }
+// Publish an imported snapshot only after the atomic replacement succeeds.
+pub fn transaction(f: impl FnOnce(&mut Preferences) -> Result<()>) -> Result<()> {
+    flush()?;
+    DATA.with_borrow_mut(|(path, prefs)| {
+        let path = path
+            .as_ref()
+            .ok_or_else(|| failure("storage unavailable"))?;
+        let mut next = (**prefs).clone();
+        f(&mut next)?;
+        let next = Arc::new(next);
+        writer::submit(path, next.clone(), prefs.image.clone())?;
+        writer::flush()?;
+        *prefs = next;
+        Ok(())
+    })
+}
 pub fn change(f: impl FnOnce(&mut Preferences) -> Result<()>) -> Result<()> {
     DATA.with_borrow_mut(|(path, prefs)| {
         let path = path
@@ -153,7 +211,7 @@ pub fn change(f: impl FnOnce(&mut Preferences) -> Result<()>) -> Result<()> {
         let mut next = (**prefs).clone();
         f(&mut next)?;
         let next = Arc::new(next);
-        writer::submit(path, next.clone())?;
+        writer::submit(path, next.clone(), prefs.image.clone())?;
         *prefs = next;
         Ok(())
     })
@@ -161,6 +219,63 @@ pub fn change(f: impl FnOnce(&mut Preferences) -> Result<()>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn restart_after_interrupted_checkpoint() {
+        let _apt = crate::app::Apartment::init().unwrap();
+        let dir = std::env::temp_dir().join(format!(
+            "veyra-recovery-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("VeyraPreferences.json");
+        load(path.clone()).unwrap();
+        change(|p| {
+            p.search = Search::Custom;
+            p.custom = "https://example.org/find?q=%s&lang=ru".into();
+            p.session = Some(
+                serde_json::from_str(r#"{"urls":["https://a.org/","https://b.org/"],"active":1}"#)
+                    .unwrap(),
+            );
+            p.suggestions = true;
+            p.home.image = true;
+            p.image = Arc::new(
+                "data:image/webp;base64,UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA"
+                    .into(),
+            );
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            navigation::resolve("a & б").unwrap(),
+            "https://example.org/find?q=a%20%26%20%D0%B1&lang=ru"
+        );
+        flush().unwrap();
+        let interrupted = path.with_extension(format!("{}.tmp", std::process::id()));
+        fs::write(&interrupted, b"{").unwrap();
+        load(path.clone()).unwrap();
+        read(|p| {
+            assert_eq!(serde_json::to_value(&p.session).unwrap()["active"], 1);
+            assert!(p.home.image && !p.image.is_empty());
+        });
+        assert_eq!(crate::suggestions::suggest("a &"), vec!["a & б"]);
+        crate::suggestions::forget(Some("a & б")).unwrap();
+        change(|p| {
+            p.home = Default::default();
+            p.image = Default::default();
+            Ok(())
+        })
+        .unwrap();
+        load(path.clone()).unwrap();
+        assert!(crate::suggestions::suggest("a &").is_empty());
+        assert!(!dir.join("VeyraBackground.txt").exists());
+        DATA.set((None, Arc::default()));
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
     #[test]
     fn persisted_search_and_theme() {
         let path = std::env::temp_dir().join(format!(
@@ -177,12 +292,14 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        change(|p| {
-            p.mode = Mode::Dark;
-            Ok(())
-        })
-        .unwrap();
-        assert!(load(path.clone()).unwrap() == Mode::Dark);
+        for mode in [Mode::Dark, Mode::Veyra, Mode::Light, Mode::System] {
+            change(|p| {
+                p.mode = mode;
+                Ok(())
+            })
+            .unwrap();
+            assert!(load(path.clone()).unwrap() == mode);
+        }
         assert_eq!(
             navigation::resolve("a b").unwrap(),
             "https://duckduckgo.com/?q=a%20b"

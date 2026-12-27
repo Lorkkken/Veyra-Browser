@@ -14,6 +14,13 @@ pub fn point(param: LPARAM) -> POINT {
         y: (param.0 >> 16) as i16 as i32,
     }
 }
+pub fn client_point(hwnd: HWND, param: LPARAM) -> LPARAM {
+    let mut point = point(param);
+    unsafe {
+        let _ = ScreenToClient(hwnd, &mut point);
+    }
+    LPARAM(((point.y as u16 as u32) << 16 | point.x as u16 as u32) as isize)
+}
 
 pub fn client(hwnd: HWND) -> RECT {
     let mut bounds = RECT::default();
@@ -29,10 +36,10 @@ pub fn dpi(hwnd: HWND) -> u32 {
 
 pub fn header_height() -> f32 {
     HEADER
-        + if crate::settings::read(|p| p.hide_bar) {
-            0.
-        } else {
+        + if super::chrome::UI.with_borrow(|state| state.bookmarks_visible()) {
             BAR
+        } else {
+            0.
         }
 }
 pub fn header(hwnd: HWND) -> RECT {
@@ -82,8 +89,10 @@ pub fn hit_test(hwnd: HWND, lp: LPARAM) -> LRESULT {
     }
     if pt.y < pixels(STRIP, dpi) {
         let layout = super::chrome::layout(hwnd);
-        if layout.hit(pt.x, pt.y).is_none() {
-            return LRESULT(HTCAPTION as isize);
+        match super::chrome::hit(&layout, pt.x, pt.y) {
+            Some(crate::ui::layout::Button::Maximize) => return LRESULT(HTMAXBUTTON as isize),
+            None => return LRESULT(HTCAPTION as isize),
+            _ => {}
         }
     }
     LRESULT(HTCLIENT as isize)

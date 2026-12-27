@@ -22,6 +22,17 @@ pub fn startup_url(argument: Option<OsString>) -> Result<String> {
     let Some(argument) = argument else {
         return Ok(HOME.into());
     };
+    let path = std::path::Path::new(&argument);
+    if crate::downloads::paths::local_path(path)
+        && path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"))
+        && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+    {
+        return reqwest::Url::from_file_path(path)
+            .map(String::from)
+            .map_err(|_| E_INVALIDARG.into());
+    }
     argument
         .into_string()
         .ok()
@@ -52,6 +63,20 @@ pub fn is_web_url(url: &str) -> bool {
         .is_ok_and(|host| !host.is_empty())
 }
 
+pub fn valid_template(template: &str) -> bool {
+    let Some(rest) = template.strip_prefix("https://") else {
+        return false;
+    };
+    let Some((host, path)) = rest.split_once('/') else {
+        return false;
+    };
+    template.len() <= 2048
+        && !host.contains('%')
+        && !host.to_ascii_lowercase().contains(".veyra.invalid")
+        && !template.contains('#')
+        && path.matches("%s").count() == 1
+        && is_web_url(&template.replace("%s", "test"))
+}
 pub fn resolve(input: &str) -> Option<String> {
     let input = input.trim();
     if input.is_empty() || input.chars().any(char::is_control) {
@@ -73,7 +98,9 @@ pub fn resolve(input: &str) -> Option<String> {
         return None;
     }
     use std::fmt::Write;
-    let mut url = String::from(crate::settings::read(|p| p.search.prefix()));
+    let template = crate::settings::read(|p| p.search.template(&p.custom).to_owned());
+    let (prefix, suffix) = template.split_once("%s")?;
+    let mut url = String::from(prefix);
     for byte in input.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
             url.push(byte as char);
@@ -81,6 +108,8 @@ pub fn resolve(input: &str) -> Option<String> {
             write!(url, "%{byte:02X}").ok()?;
         }
     }
+    url.push_str(suffix);
+    crate::suggestions::remember(input);
     Some(url)
 }
 
@@ -108,6 +137,36 @@ mod tests {
             "",
         ] {
             assert!(resolve(bad).is_none());
+        }
+    }
+    #[test]
+    fn builtin_search_templates() {
+        use crate::settings::Search::*;
+        let _apt = Apartment::init().unwrap();
+        for (engine, host) in [
+            (Google, "www.google.com"),
+            (Bing, "www.bing.com"),
+            (DuckDuckGo, "duckduckgo.com"),
+            (Yandex, "yandex.ru"),
+            (Brave, "search.brave.com"),
+        ] {
+            let template = engine.template("");
+            assert!(valid_template(template));
+            assert!(template.starts_with(&format!("https://{host}/")));
+        }
+    }
+    #[test]
+    fn template_validation() {
+        let _apt = Apartment::init().unwrap();
+        assert!(valid_template("https://example.org/find?q=%s&lang=ru"));
+        for bad in [
+            "https://%s.example.org/",
+            "https://example.org/",
+            "https://example.org/?q=%s%s",
+            "https://u@site.org/%s",
+            "javascript:%s",
+        ] {
+            assert!(!valid_template(bad))
         }
     }
     #[test]
@@ -147,4 +206,16 @@ mod tests {
             assert!(startup_url(Some(url.into())).is_err(), "{url}");
         }
     }
+}
+
+#[test]
+fn registered_html_only() {
+    let temp = tempfile::tempdir().unwrap();
+    for name in ["file test.html", "site.htm", "file.exe"] {
+        let path = temp.path().join(name);
+        std::fs::write(&path, "example").unwrap();
+        let url = startup_url(Some(path.into_os_string()));
+        assert_eq!(url.is_ok(), !name.ends_with("exe"));
+    }
+    assert!(startup_url(Some("file:///C:/test.html".into())).is_err());
 }

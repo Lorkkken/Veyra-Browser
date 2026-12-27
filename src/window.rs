@@ -1,12 +1,16 @@
 mod address;
 mod chrome;
 mod content;
-mod download_ui;
+pub(crate) mod download_ui;
 mod frame;
+mod frame_clock;
+mod importer_ui;
 mod keys;
 mod pages;
 mod popup;
 mod preferences;
+pub(crate) mod session;
+mod updater;
 
 use std::cell::Cell;
 
@@ -44,8 +48,11 @@ pub fn run(url: String) -> Result<()> {
             DestroyWindow(hwnd)?;
         }
     }
+    let history = crate::downloads::flush_history();
     crate::settings::flush()?;
-    result
+    history.map_err(|e| Error::new(windows::Win32::Foundation::E_FAIL, e.to_string()))?;
+    result?;
+    updater::launch()
 }
 
 fn create() -> Result<HWND> {
@@ -84,21 +91,20 @@ fn create() -> Result<HWND> {
 
 fn pump(hwnd: HWND) -> Result<()> {
     let mut msg = MSG::default();
-    unsafe {
-        loop {
-            match GetMessageW(&mut msg, None, 0, 0).0 {
-                -1 => return Err(Error::from_thread()),
-                0 => return FAILURE.take().map_or(Ok(()), Err),
-                _ => {
-                    if keys::filter(hwnd, &msg) {
-                        continue;
-                    }
-                    let _ = TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                }
-            }
+    frame_clock::start();
+    let result = loop {
+        match frame_clock::next_message(&mut msg) {
+            Err(error) => break Err(error),
+            Ok(false) => break FAILURE.take().map_or(Ok(()), Err),
+            Ok(true) if !keys::filter(hwnd, &msg) => unsafe {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            },
+            Ok(true) => {}
         }
-    }
+    };
+    frame_clock::stop();
+    result
 }
 
 fn fail(error: Error) {
@@ -108,6 +114,8 @@ fn fail(error: Error) {
 }
 
 pub fn show_error(error: &Error) {
+    #[cfg(test)]
+    if std::env::var_os("VEYRA_UI_TEST_DIR").is_some(){eprintln!("window error {error}");unsafe{PostQuitMessage(1)};return}
     let text = HSTRING::from(error.to_string());
     unsafe {
         MessageBoxW(None, &text, TITLE, MB_OK | MB_ICONERROR);
@@ -146,6 +154,29 @@ unsafe extern "system" fn window_proc(
     match msg {
         WM_NCCALCSIZE => return unsafe { frame::calculate(hwnd, wparam, lparam) },
         WM_NCHITTEST => return frame::hit_test(hwnd, lparam),
+        WM_NCMOUSEMOVE | WM_NCMOUSELEAVE => {
+            chrome::maximize_hover(
+                hwnd,
+                msg == WM_NCMOUSEMOVE && wparam.0 == HTMAXBUTTON as usize,
+            );
+            return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+        }
+        WM_NCLBUTTONDOWN | WM_NCLBUTTONUP if wparam.0 == HTMAXBUTTON as usize => {
+            let client_message = if msg == WM_NCLBUTTONDOWN {
+                WM_LBUTTONDOWN
+            } else {
+                WM_LBUTTONUP
+            };
+            if let Err(error) =
+                chrome::mouse(hwnd, client_message, frame::client_point(hwnd, lparam))
+            {
+                show_error(&error);
+            }
+        }
+        WM_NCLBUTTONDOWN => {
+            download_ui::dismiss();
+            return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+        }
         WM_GETMINMAXINFO => {
             // Windows provides writable MINMAXINFO and a suggested RECT for the respective messages.
             let info = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
@@ -172,6 +203,11 @@ unsafe extern "system" fn window_proc(
             chrome::system_changed(hwnd);
             return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
         }
+        WM_DISPLAYCHANGE => frame_clock::display_changed(),
+        WM_ENTERSIZEMOVE | WM_EXITSIZEMOVE => {
+            frame_clock::native_loop(msg == WM_ENTERSIZEMOVE);
+            return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+        }
         WM_ERASEBKGND => return LRESULT(1),
         WM_PAINT => {
             if let Err(error) = chrome::paint(hwnd) {
@@ -184,6 +220,26 @@ unsafe extern "system" fn window_proc(
             }
         }
         download_ui::REFRESH => download_ui::schedule(hwnd),
+        importer_ui::DONE => {
+            if let Err(e) = importer_ui::finish(hwnd) {
+                report(hwnd, e)
+            }
+        }
+        updater::DONE => {
+            if let Err(e) = updater::complete(hwnd) {
+                report(hwnd, e)
+            }
+        }
+        WM_TIMER if wparam.0 == preferences::HOME_TIMER => {
+            if let Err(e) = preferences::commit_home(hwnd) {
+                report(hwnd, e)
+            }
+        }
+        WM_TIMER if wparam.0 == updater::TIMER => {
+            if let Err(e) = updater::automatic(hwnd) {
+                report(hwnd, e)
+            }
+        }
         preferences::COMMAND => {
             if let Err(error) = preferences::run(hwnd) {
                 show_error(&error);
@@ -201,12 +257,11 @@ unsafe extern "system" fn window_proc(
             chrome::update(hwnd, |s| s.confirmation = false)
         }
         WM_TIMER if wparam.0 == chrome::MOTION_TIMER => {
-            unsafe {
-                let _ = KillTimer(Some(hwnd), chrome::MOTION_TIMER);
-            }
+            frame_clock::cancel(hwnd, chrome::MOTION_TIMER);
             chrome::invalidate(hwnd)
         }
         WM_TIMER if wparam.0 == download_ui::TIMER => download_ui::refresh(hwnd),
+        WM_TIMER if wparam.0 == download_ui::COMPLETION => download_ui::end_completion(hwnd),
         crate::settings::WRITE_ERROR => show_error(&Error::new(
             windows::Win32::Foundation::E_FAIL,
             "Failed to save Veyra preferences. Check storage and permissions.",
@@ -227,8 +282,28 @@ unsafe extern "system" fn window_proc(
             }
         }
         WM_CTLCOLOREDIT => return address::color(wparam),
+        WM_TIMER if wparam.0 == address::TIMER => {
+            if let Err(e) = address::suggest(hwnd) {
+                report(hwnd, e)
+            }
+        }
+        WM_COMMAND if wparam.0 >> 16 == EN_CHANGE as usize => address::changed(hwnd),
         WM_COMMAND if wparam.0 >> 16 == EN_KILLFOCUS as usize => address::hide(),
-        WM_SIZE => layout(hwnd),
+        WM_SIZE => {
+            layout(hwnd);
+            session::schedule(hwnd);
+        }
+        WM_TIMER if wparam.0 == session::TIMER => session::save(hwnd),
+        WM_CLOSE | WM_QUERYENDSESSION | WM_ENDSESSION => {
+            if let Err(e) = preferences::commit_home(hwnd) {
+                report(hwnd, e)
+            }
+            session::save(hwnd);
+            if msg == WM_ENDSESSION && wparam.0 != 0 {
+                let _ = crate::settings::flush();
+            }
+            return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+        }
         WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN
         | WM_LBUTTONUP | WM_CAPTURECHANGED => {
             if let Err(error) = chrome::mouse(hwnd, msg, lparam) {
@@ -236,6 +311,10 @@ unsafe extern "system" fn window_proc(
             }
         }
         WM_MOVE | WM_SETFOCUS => {
+            if msg == WM_MOVE {
+                session::schedule(hwnd);
+                download_ui::reposition(hwnd);
+            }
             if let Some(engine) = pages::engine() {
                 let _ = if msg == WM_MOVE {
                     engine.moved()
@@ -245,6 +324,7 @@ unsafe extern "system" fn window_proc(
             }
         }
         WM_DESTROY => {
+            frame_clock::cancel(hwnd, chrome::MOTION_TIMER);
             popup::close();
             download_ui::shutdown(hwnd);
             pages::shutdown();
@@ -258,12 +338,12 @@ unsafe extern "system" fn window_proc(
 }
 
 fn layout(hwnd: HWND) {
-    address::hide();
-    if let Err(e) = content::layout(hwnd) {
+    if let Err(e) = content::layout(hwnd).and_then(|_| address::relayout(hwnd)) {
         fail(e);
         return;
     }
     chrome::invalidate(hwnd);
+    download_ui::reposition(hwnd);
     if let Some(engine) = pages::engine()
         && let Err(error) = resize(hwnd, &engine)
     {

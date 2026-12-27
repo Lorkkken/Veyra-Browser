@@ -2,7 +2,8 @@ use super::{Engine, Environment};
 use std::path::{Path, PathBuf};
 use webview2_com::{
     BytesReceivedChangedEventHandler, DownloadStartingEventHandler,
-    Microsoft::Web::WebView2::Win32::*, StateChangedEventHandler,
+    IsDefaultDownloadDialogOpenChangedEventHandler, Microsoft::Web::WebView2::Win32::*,
+    StateChangedEventHandler,
 };
 use windows::core::{BOOL, HSTRING, Interface, PWSTR, Result};
 
@@ -69,6 +70,24 @@ impl Environment {
 impl Engine {
     pub fn downloads(&self, enqueue: impl Fn(Request) + 'static) -> Result<()> {
         unsafe {
+            if let Ok(dialog) = self.view.cast::<ICoreWebView2_9>() {
+                dialog.add_IsDefaultDownloadDialogOpenChanged(
+                    &IsDefaultDownloadDialogOpenChangedEventHandler::create(Box::new(
+                        |sender, _| {
+                            if let Some(view) = sender {
+                                let dialog = view.cast::<ICoreWebView2_9>()?;
+                                let mut open = BOOL::default();
+                                dialog.IsDefaultDownloadDialogOpen(&mut open)?;
+                                if open.as_bool() {
+                                    dialog.CloseDefaultDownloadDialog()?;
+                                }
+                            }
+                            Ok(())
+                        },
+                    )),
+                    &mut 0,
+                )?;
+            }
             let handler = DownloadStartingEventHandler::create(Box::new(move |_, args| {
                 if let Some(args) = args {
                     args.SetHandled(true)?;

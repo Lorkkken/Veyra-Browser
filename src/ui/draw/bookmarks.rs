@@ -1,13 +1,5 @@
 use super::*;
 impl Renderer {
-    pub(super) fn folder(&self, x: f32, y: f32, color: Color) {
-        unsafe {
-            self.target.SetTransform(&Matrix3x2::translation(x, y));
-            self.target
-                .DrawGeometry(&self.vectors.folder, self.ink(color), 1.25, None);
-            self.target.SetTransform(&Matrix3x2::identity());
-        }
-    }
     pub fn measure_bar(&self) -> Vec<(Button, f32)> {
         let measure = |name: &str| {
             let text: Vec<_> = name.encode_utf16().take(256).collect();
@@ -54,43 +46,29 @@ impl Renderer {
                         mix(c.background, mix(c.hover, c.pressed, press), hover),
                     );
                 }
-                let icon = rect(bounds.left + GAP, bounds.top + GAP, FAVICON, FAVICON);
+                let icon = rect(
+                    bounds.left + GAP,
+                    bounds.top + (BAR - FAVICON) / 2.,
+                    FAVICON,
+                    FAVICON,
+                );
                 let label = match button {
                     Mark(i) => {
                         let Some(b) = p.bookmarks.get(i) else {
                             continue;
                         };
                         if !self.image(&b.icon, icon, 1.) {
-                            self.write(&[0xE774], icon, &self.small, c.icon);
+                            self.icon(Icon::Globe, icon, ICON, c.icon);
                         }
                         &b.title
                     }
                     Folder(i) => {
-                        self.folder(icon.left, icon.top, c.icon);
+                        self.icon(Icon::Folder, icon, ICON, c.icon);
                         let Some(g) = p.groups.get(i) else { continue };
                         g
                     }
                     Overflow => {
-                        let p = windows_numerics::Vector2::new;
-                        let y = bounds.top + XL / 2.;
-                        for x in [icon.left + 3., icon.left + 9.] {
-                            unsafe {
-                                self.target.DrawLine(
-                                    p(x, y - GAP),
-                                    p(x + GAP, y),
-                                    self.ink(c.icon),
-                                    1.5,
-                                    None,
-                                );
-                                self.target.DrawLine(
-                                    p(x + GAP, y),
-                                    p(x, y + GAP),
-                                    self.ink(c.icon),
-                                    1.5,
-                                    None,
-                                );
-                            }
-                        }
+                        self.icon(Icon::More, bounds, ICON, c.icon);
                         continue;
                     }
                     _ => continue,

@@ -1,9 +1,6 @@
 //! A single clipped Win32 parent shared by the windowed WebView2 controllers.
 use super::{chrome::UI, frame};
-use crate::{
-    theme::{self, radius},
-    ui::layout::pixels,
-};
+use crate::{theme::radius, ui::layout::pixels};
 use std::cell::Cell;
 use windows::{
     Win32::{
@@ -17,7 +14,7 @@ pub fn host() -> HWND {
     HOST.get()
 }
 pub fn background() -> u32 {
-    UI.with_borrow(|s| theme::palette(s.dark).content)
+    UI.with_borrow(|s| s.scheme.palette().background)
 }
 pub fn create(owner: HWND) -> Result<()> {
     unsafe {

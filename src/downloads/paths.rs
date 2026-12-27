@@ -160,19 +160,51 @@ pub fn open(hwnd: HWND, path: &Path, folder: bool) -> Result<()> {
             "The download path is unavailable.",
         ));
     }
-    let target = if folder {
-        path.parent().filter(|parent| parent.is_dir())
-    } else {
-        Some(path).filter(|path| {
-            can_open(path) && std::fs::symlink_metadata(path).is_ok_and(|info| info.is_file())
-        })
+    if folder && let Some(parent) = path.parent().filter(|parent| parent.is_dir()) {
+        unsafe {
+            let item = ILCreateFromPathW(&HSTRING::from(path.as_os_str()));
+            if !item.is_null() {
+                // With no child array, the absolute PIDL identifies the item to select.
+                let result = SHOpenFolderAndSelectItems(item, None, 0);
+                ILFree(Some(item));
+                if result.is_ok() {
+                    return result;
+                }
+            }
+        }
+        return shell_open(hwnd, parent);
     }
-    .ok_or_else(|| {
-        Error::new(
+    if !folder && can_open(path) && std::fs::symlink_metadata(path).is_ok_and(|info| info.is_file())
+    {
+        shell_open(hwnd, path)
+    } else {
+        Err(Error::new(
             E_ACCESSDENIED,
-            "The downloaded item is unavailable. Use Open folder for other file types.",
-        )
-    })?;
+            "The downloaded item is unavailable. Use Explorer for other file types.",
+        ))
+    }
+}
+
+pub fn open_downloads(hwnd: HWND) -> Result<()> {
+    let path = if let Some(path) =
+        crate::settings::read(|p| p.folder.clone()).filter(|path| local_path(path) && path.is_dir())
+    {
+        path
+    } else {
+        PathBuf::from(webview2_com::take_pwstr(unsafe {
+            SHGetKnownFolderPath(&FOLDERID_Downloads, KNOWN_FOLDER_FLAG(0), None)?
+        }))
+    };
+    if !local_path(&path) || !path.is_dir() {
+        return Err(Error::new(
+            E_ACCESSDENIED,
+            "The downloads folder is unavailable.",
+        ));
+    }
+    shell_open(hwnd, &path)
+}
+
+fn shell_open(hwnd: HWND, target: &Path) -> Result<()> {
     let status = unsafe {
         ShellExecuteW(
             Some(hwnd),

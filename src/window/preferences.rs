@@ -15,7 +15,7 @@ use windows::{
         Foundation::{E_INVALIDARG, HWND, LPARAM, WPARAM},
         UI::WindowsAndMessaging::*,
     },
-    core::{HSTRING, Result, w},
+    core::{Error, HSTRING, Result, w},
 };
 
 pub const COMMAND: u32 = WM_APP + 7;
@@ -23,6 +23,12 @@ pub const COMMAND: u32 = WM_APP + 7;
 #[serde(tag = "action")]
 enum Action {
     Ready,
+    Visits {
+        offset: usize,
+    },
+    Update {
+        command: super::updater::Command,
+    },
     Group {
         name: String,
     },
@@ -39,7 +45,22 @@ enum Action {
     },
     Provider {
         search: Search,
+        custom: String,
     },
+    Startup {
+        restore: bool,
+    },
+    Home {
+        home: crate::home::Home,
+        image: Option<String>,
+        serial: u64,
+        immediate: bool,
+    },
+    ResetHome,
+    Suggestions {
+        enabled: bool,
+    },
+    Forget,
     Folder,
     Reset,
     Edit {
@@ -47,9 +68,13 @@ enum Action {
         item: Option<Bookmark>,
     },
     Clear {
-        cache: bool,
-        site: bool,
-        history: bool,
+        options: crate::privacy::Clear,
+    },
+    Import {
+        command: super::importer_ui::Command,
+    },
+    DefaultBrowser {
+        open: bool,
     },
     Permission {
         origin: String,
@@ -65,6 +90,7 @@ enum Action {
 impl Action {
     fn allowed(&self, url: &str) -> bool {
         match self {
+            Self::Visits { .. } => url == settings::VISITS,
             Self::Ready => settings::internal(url),
             Self::Edit { .. }
             | Self::Group { .. }
@@ -72,15 +98,99 @@ impl Action {
             | Self::Reorder { .. }
             | Self::Bar => url == settings::BOOKMARKS,
             Self::Install | Self::Extension { .. } => url == settings::EXTENSIONS,
+            Self::Clear { .. } | Self::Permission { .. } => url == settings::PRIVACY,
             _ => url == settings::GENERAL,
         }
     }
 }
 thread_local! {static QUEUE:RefCell<VecDeque<(usize,Action)>>=const{RefCell::new(VecDeque::new())};}
-pub fn queue(hwnd: HWND, id: usize, message: &str) {
-    if let Ok(action) = serde_json::from_str(message)
+pub const HOME_TIMER: usize = 98;
+struct PendingHome {
+    id: usize,
+    home: crate::home::Home,
+    image: Option<String>,
+    serial: u64,
+}
+thread_local! {static HOME:RefCell<Option<PendingHome>>=const{RefCell::new(None)};}
+
+// The native timer survives tab switches and closing the originating WebView.
+pub fn commit_home(hwnd: HWND) -> Result<()> {
+    unsafe {
+        let _ = KillTimer(Some(hwnd), HOME_TIMER);
+    }
+    let Some(change) = HOME.take() else {
+        return Ok(());
+    };
+    let PendingHome {
+        id,
+        home,
+        image,
+        serial,
+    } = change;
+    settings::change(|p| {
+        if !home.image {
+            p.image = Default::default()
+        } else if let Some(data) = image {
+            p.image = std::sync::Arc::new(data)
+        } else if p.image.is_empty() {
+            return Err(E_INVALIDARG.into());
+        }
+        p.home = home;
+        Ok(())
+    })?;
+    if let Some(view) = pages::find_engine(id)
+        && view.preferences_url()? == settings::GENERAL
+    {
+        view.publish_preferences(&serde_json::json!({"homeSaved":serial}))?;
+    }
+    update_home()
+}
+pub fn queue(hwnd: HWND, id: usize, source: &str, message: &str) {
+    if let Ok(action) = serde_json::from_str::<Action>(message)
+        && action.allowed(source)
         && (matches!(action, Action::Ready) || pages::active() == Some(id))
     {
+        if let Action::Home {
+            home,
+            image,
+            serial,
+            immediate,
+        } = action
+        {
+            if !home.valid()
+                || image
+                    .as_deref()
+                    .is_some_and(|s| !crate::home::valid_image(s))
+            {
+                super::report(
+                    hwnd,
+                    Error::new(E_INVALIDARG, "Проверьте параметры главной страницы."),
+                );
+                return;
+            }
+            let previous = HOME.take();
+            let image = image.or_else(|| {
+                previous
+                    .filter(|p| p.id == id && home.image)
+                    .and_then(|p| p.image)
+            });
+            HOME.set(Some(PendingHome {
+                id,
+                home,
+                image,
+                serial,
+            }));
+            let delay = if immediate { 1 } else { 250 };
+            if unsafe { SetTimer(Some(hwnd), HOME_TIMER, delay, None) } == 0
+                && let Err(e) = commit_home(hwnd)
+            {
+                super::report(hwnd, e)
+            }
+            return;
+        }
+        if matches!(action, Action::ResetHome) {
+            HOME.set(None)
+        }
         QUEUE.with_borrow_mut(|q| q.push_back((id, action)));
         if let Err(e) = unsafe { PostMessageW(Some(hwnd), COMMAND, WPARAM(0), LPARAM(0)) } {
             QUEUE.with_borrow_mut(|q| q.pop_back());
@@ -88,8 +198,24 @@ pub fn queue(hwnd: HWND, id: usize, message: &str) {
         }
     }
 }
+fn update_home() -> Result<()> {
+    for view in pages::views() {
+        view.update_home()?;
+    }
+    Ok(())
+}
+fn visit_page(p: &settings::Preferences, offset: usize) -> serde_json::Value {
+    let entries = p
+        .visits
+        .iter()
+        .rev()
+        .skip(offset)
+        .take(50)
+        .collect::<Vec<_>>();
+    serde_json::json!({"entries":entries,"offset":offset,"total":p.visits.len()})
+}
 pub fn refresh() {
-    let dark = UI.with_borrow(|s| s.dark);
+    let scheme = UI.with_borrow(|s| s.scheme);
     for view in pages::views() {
         let Ok(url) = view.preferences_url() else {
             continue;
@@ -103,6 +229,7 @@ pub fn refresh() {
             None
         };
         let prefs = settings::read(|p| match url.as_str() {
+            settings::VISITS => serde_json::json!({"visitPage":visit_page(p,0)}),
             settings::ABOUT => {
                 serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"author":env!("CARGO_PKG_AUTHORS"),"engine":runtime,"description":env!("CARGO_PKG_DESCRIPTION")})
             }
@@ -115,13 +242,11 @@ pub fn refresh() {
                 serde_json::json!({"bookmarks":items,"groups":p.groups,"hidden":p.hide_bar})
             }
             settings::GENERAL => {
-                serde_json::json!({"mode":p.mode,"search":p.search,"folder":p.folder})
+                serde_json::json!({"updates":super::updater::model(&p.updates),"mode":p.mode,"search":p.search,"folder":p.folder,"custom":p.custom,"restore":p.session.is_some(),"home":p.home,"suggestions":p.suggestions})
             }
             _ => serde_json::json!({}),
         });
-        let _ = view.publish_preferences(
-            &serde_json::json!({"prefs":prefs,"theme":crate::new_tab::scheme(dark)}),
-        );
+        let _ = view.publish_preferences(&serde_json::json!({"prefs":prefs,"theme":scheme.name()}));
     }
 }
 pub fn mode(hwnd: HWND, mode: Mode) -> Result<()> {
@@ -298,11 +423,18 @@ pub fn run(hwnd: HWND) -> Result<()> {
         return Ok(());
     };
     if matches!(action, Action::Ready) {
+        commit_home(hwnd)?;
         refresh();
+        if let Some(view) = pages::find_engine(id)
+            && view.preferences_url()? == settings::GENERAL
+        {
+            let image = settings::read(|p| p.image.clone());
+            view.publish_preferences(&serde_json::json!({"image":*image}))?;
+        }
         focus_editor(id)?;
         for view in pages::views() {
             let result = match view.preferences_url()?.as_str() {
-                settings::GENERAL => view.permissions(),
+                settings::PRIVACY => view.permissions(),
                 settings::EXTENSIONS => view.extensions(None),
                 _ => continue,
             };
@@ -326,11 +458,58 @@ pub fn run(hwnd: HWND) -> Result<()> {
     }
     match action {
         Action::Ready => {}
+        Action::Visits { offset } => {
+            return view.publish_preferences(
+                &serde_json::json!({"visitPage":settings::read(|p|visit_page(p,offset))}),
+            );
+        }
+        Action::Update { command } => return super::updater::run(hwnd, command),
         Action::Theme { mode: m } => return mode(hwnd, m),
-        Action::Provider { search } => settings::change(|p| {
-            p.search = search;
-            Ok(())
-        })?,
+        Action::Provider { search, custom } => {
+            if matches!(search, Search::Custom) && !navigation::valid_template(&custom) {
+                return view.publish_preferences(&serde_json::json!({"error":"Проверьте HTTPS-шаблон с одним %s после имени сайта."}));
+            }
+            settings::change(|p| {
+                if matches!(search, Search::Custom) {
+                    p.custom = custom;
+                }
+                p.search = search;
+                Ok(())
+            })?;
+        }
+        Action::Startup { restore } => {
+            settings::change(|p| {
+                p.session = restore.then(Default::default);
+                Ok(())
+            })?;
+            super::session::save(hwnd);
+        }
+        Action::Home { .. } => unreachable!("Home edits are coalesced before dispatch"),
+        Action::ResetHome => {
+            settings::change(|p| {
+                p.home = Default::default();
+                p.image = Default::default();
+                Ok(())
+            })?;
+            view.publish_preferences(
+                &serde_json::json!({"resetHome":crate::home::Home::default()}),
+            )?;
+            return update_home();
+        }
+        Action::Suggestions { enabled } => {
+            settings::change(|p| {
+                p.suggestions = enabled;
+                if !enabled {
+                    p.history = Default::default()
+                }
+                Ok(())
+            })?;
+            update_home()?;
+        }
+        Action::Forget => {
+            crate::suggestions::forget(None)?;
+            view.publish_preferences(&serde_json::json!({"forgotten":true}))?;
+        }
         Action::Folder => {
             if let Some(folder) = paths::folder(hwnd)? {
                 settings::change(|p| {
@@ -371,29 +550,20 @@ pub fn run(hwnd: HWND) -> Result<()> {
             settings::change(|p| p.edit(old, item))?;
             return changed(hwnd);
         }
-        Action::Clear {
-            cache,
-            site,
-            history,
-        } => {
-            let selected = [
-                (cache, "Disk cache"),
-                (site, "Cookies and site storage"),
-                (history, "Browsing history"),
-            ]
-            .into_iter()
-            .filter_map(|(on, name)| on.then_some(name))
-            .collect::<Vec<_>>();
-            if !selected.is_empty()
-                && confirm(
-                    hwnd,
-                    format!(
-                        "Permanently clear these data for all time?\n{}",
-                        selected.join("\n")
-                    ),
-                )
+        Action::Import { command } => return super::importer_ui::run(hwnd, id, command),
+        Action::DefaultBrowser { open } => {
+            if open {
+                crate::defaults::open(hwnd)?;
+            }
+            return view.publish_preferences(
+                &serde_json::json!({"defaultStatus":crate::defaults::status()}),
+            );
+        }
+        Action::Clear { options } => {
+            if let Some(text) = options.description()
+                && confirm(hwnd, text)
             {
-                return view.clear(cache, site, history);
+                return view.clear(hwnd, options);
             }
         }
         Action::Permission {
@@ -451,6 +621,14 @@ mod tests {
             item: None,
         };
         assert!(Action::Ready.allowed(settings::ABOUT));
+        let theme = Action::Theme { mode: Mode::Veyra };
+        assert!(theme.allowed(settings::GENERAL));
+        assert!(!theme.allowed(settings::PRIVACY));
+        let clear = Action::Clear {
+            options: Default::default(),
+        };
+        assert!(!clear.allowed(settings::GENERAL));
+        assert!(clear.allowed(settings::PRIVACY));
         assert!(!Action::Install.allowed(settings::ABOUT));
         assert!(!edit.allowed(settings::ABOUT));
         assert!(edit.allowed(settings::BOOKMARKS));

@@ -3,7 +3,7 @@ mod menu;
 use super::{
     State,
     layout::{Button, rect},
-    vectors::Vectors,
+    symbols::{Icon, Symbols},
 };
 use crate::theme::{self, Color, metrics::*, radius};
 use windows::{
@@ -18,7 +18,7 @@ use windows::{
     },
     core::{Result, w},
 };
-use windows_numerics::Matrix3x2;
+use windows_numerics::{Matrix3x2, Vector2};
 
 type Rect = D2D_RECT_F;
 
@@ -53,23 +53,20 @@ pub fn font_family() -> windows::core::PCWSTR {
 }
 
 pub struct Renderer {
+    factory: ID2D1Factory,
     brand: std::rc::Rc<[u8]>,
     write_factory: IDWriteFactory,
-    symbols: Vec<ID2D1PathGeometry>,
+    symbols: Symbols,
     icons: std::collections::HashMap<Vec<u8>, ID2D1Bitmap>,
     pub(super) motion: super::motion::Motion,
     target: ID2D1DCRenderTarget,
     brush: ID2D1SolidColorBrush,
-    vectors: Vectors,
     label: IDWriteTextFormat,
     text: IDWriteTextFormat,
-    icon: IDWriteTextFormat,
-    small: IDWriteTextFormat,
-    system: IDWriteTextFormat,
 }
 
 impl Renderer {
-    pub fn new(dark: bool) -> Result<Self> {
+    pub fn new(scheme: theme::Scheme) -> Result<Self> {
         // Factories, device resources and formats stay on the window STA.
         unsafe {
             let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
@@ -81,18 +78,12 @@ impl Renderer {
                 ..Default::default()
             })?;
             let brush = target.CreateSolidColorBrush(&rgb(0), None)?;
-            let vectors = Vectors::new(&factory)?;
             let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let font = |size, weight, icon| -> Result<IDWriteTextFormat> {
-                let name = if icon {
-                    w!("Segoe MDL2 Assets")
-                } else {
-                    font_family()
-                };
+            let font = |size| -> Result<IDWriteTextFormat> {
                 let format = write.CreateTextFormat(
-                    name,
+                    font_family(),
                     None,
-                    weight,
+                    DWRITE_FONT_WEIGHT_NORMAL,
                     DWRITE_FONT_STYLE_NORMAL,
                     DWRITE_FONT_STRETCH_NORMAL,
                     size,
@@ -100,35 +91,46 @@ impl Renderer {
                 )?;
                 format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
                 format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-                if icon {
-                    format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
-                } else {
-                    let ellipsis = write.CreateEllipsisTrimmingSign(&format)?;
-                    format.SetTrimming(
-                        &DWRITE_TRIMMING {
-                            granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                            ..Default::default()
-                        },
-                        &ellipsis,
-                    )?;
-                }
+                let ellipsis = write.CreateEllipsisTrimmingSign(&format)?;
+                format.SetTrimming(
+                    &DWRITE_TRIMMING {
+                        granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                        ..Default::default()
+                    },
+                    &ellipsis,
+                )?;
                 Ok(format)
             };
             Ok(Self {
                 brand: crate::engine::brand_icon()?.into(),
                 write_factory: write.clone(),
-                symbols: super::symbols::load(&factory)?,
+                symbols: Symbols::new(&factory)?,
+                factory,
                 icons: Default::default(),
-                motion: super::motion::Motion::new(dark),
+                motion: super::motion::Motion::new(scheme),
                 target,
                 brush,
-                vectors,
-                label: font(LABEL, DWRITE_FONT_WEIGHT_NORMAL, false)?,
-                text: font(TEXT, DWRITE_FONT_WEIGHT_NORMAL, false)?,
-                icon: font(ICON, DWRITE_FONT_WEIGHT_NORMAL, true)?,
-                small: font(SMALL_ICON, DWRITE_FONT_WEIGHT_NORMAL, true)?,
-                system: font(SYSTEM_ICON, DWRITE_FONT_WEIGHT_NORMAL, true)?,
+                label: font(LABEL)?,
+                text: font(TEXT)?,
             })
+        }
+    }
+
+    fn icon(&self, icon: Icon, bounds: Rect, size: f32, color: Color) {
+        let scale = size / 24.;
+        let x = (bounds.left + bounds.right - size) / 2.;
+        let y = (bounds.top + bounds.bottom - size) / 2.;
+        unsafe {
+            self.target
+                .SetTransform(&(Matrix3x2::scale(scale, scale) * Matrix3x2::translation(x, y)));
+            // The stroke is specified in DIPs, independent of the SVG viewport.
+            self.target.DrawGeometry(
+                &self.symbols.paths[icon as usize],
+                self.ink(color),
+                ICON_STROKE / scale,
+                &self.symbols.stroke,
+            );
+            self.target.SetTransform(&Matrix3x2::identity());
         }
     }
 
@@ -215,6 +217,209 @@ impl Renderer {
     pub fn preferences_changed(&mut self) {
         self.motion.preferences_changed()
     }
+    pub fn close_tab(&mut self, page: super::Page) {
+        self.motion.close_tab(page);
+    }
+
+    pub fn address_colors(&self) -> (Color, Color) {
+        let colors = self.motion.theme();
+        (
+            colors.text,
+            crate::animation::mix(
+                colors.address,
+                colors.address_focus,
+                self.motion.focus.value,
+            ),
+        )
+    }
+
+    pub fn hit(
+        &self,
+        layout: &super::layout::Layout,
+        state: &State,
+        x: i32,
+        y: i32,
+    ) -> Option<Button> {
+        use super::layout::Layout;
+        if !self.motion.running {
+            return layout.hit(x, y);
+        }
+        let (x, y) = (x as f32 / layout.scale, y as f32 / layout.scale);
+        let max_x = layout.width - CAPTION * 3.;
+        let range = layout.first..layout.first + layout.count;
+        let dragged = state.drag_x.and_then(|_| {
+            range
+                .contains(&state.tabs.active)
+                .then_some(state.tabs.active)
+        });
+        if x < max_x && y >= layout.tab.top && y < layout.tab.bottom {
+            for index in dragged
+                .into_iter()
+                .chain(range.rev().filter(|i| Some(*i) != dragged))
+            {
+                if let Some(bounds) = self
+                    .motion
+                    .bounds(state.tabs.pages[index].id, layout.tab.top)
+                    && let Some(hit) = Layout::hit_tab(bounds, index, x, y)
+                {
+                    return Some(hit);
+                }
+            }
+        }
+        layout.hit_controls(x, y, self.motion.new_tab_x.value.min(max_x - NEW_TAB))
+    }
+
+    fn download_ring(&self, bounds: Rect, colors: &theme::Palette) {
+        use crate::animation::mix;
+        let alpha = self.motion.progress_alpha.value;
+        let center = Vector2::new(
+            (bounds.left + bounds.right) / 2.,
+            (bounds.top + bounds.bottom) / 2.,
+        );
+        let radius = 11.;
+        let ring = D2D1_ELLIPSE {
+            point: center,
+            radiusX: radius,
+            radiusY: radius,
+        };
+        let progress = self.motion.progress.value;
+        let ink = |color| self.ink(mix(colors.background, color, alpha));
+        unsafe {
+            self.target
+                .DrawEllipse(&ring, ink(colors.progress_track), ICON_STROKE, None);
+            if progress >= 0.999 {
+                self.target
+                    .DrawEllipse(&ring, ink(colors.primary), ICON_STROKE, None);
+            } else if progress > 0.
+                && let Ok(path) = self.factory.CreatePathGeometry()
+                && let Ok(sink) = path.Open()
+            {
+                let angle = std::f32::consts::TAU * progress;
+                sink.BeginFigure(
+                    Vector2::new(center.X, center.Y - radius),
+                    D2D1_FIGURE_BEGIN_HOLLOW,
+                );
+                sink.AddArc(&D2D1_ARC_SEGMENT {
+                    point: Vector2::new(
+                        center.X + radius * angle.sin(),
+                        center.Y - radius * angle.cos(),
+                    ),
+                    size: D2D_SIZE_F {
+                        width: radius,
+                        height: radius,
+                    },
+                    rotationAngle: 0.,
+                    sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                    arcSize: if progress > 0.5 {
+                        D2D1_ARC_SIZE_LARGE
+                    } else {
+                        D2D1_ARC_SIZE_SMALL
+                    },
+                });
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                if sink.Close().is_ok() {
+                    self.target
+                        .DrawGeometry(&path, ink(colors.primary), ICON_STROKE, None);
+                }
+            }
+        }
+    }
+
+    fn draw_tab(&mut self, item: &super::Page, top: f32, pressed: bool, colors: &theme::Palette) {
+        use crate::animation::mix;
+        let (selected, enter) = self.motion.tab(item.id);
+        let tab = self.motion.bounds(item.id, top).unwrap();
+        let width = tab.right - tab.left;
+        if enter <= 0. || width <= 0. {
+            return;
+        }
+        let (hover, close_hover) = self.motion.hover(item.id);
+        let surface = mix(
+            mix(colors.background, colors.hover, hover),
+            colors.active_tab,
+            selected,
+        );
+        let surface = mix(colors.background, surface, enter);
+        self.fill(tab, radius::CONTROL.min(width / 2.), surface);
+        if selected > 0. && width > 2. * GAP {
+            let bottom = rect(tab.left, tab.bottom - INDICATOR, width, INDICATOR);
+            unsafe {
+                self.target
+                    .PushAxisAlignedClip(&bottom, D2D1_ANTIALIAS_MODE_ALIASED)
+            };
+            self.fill(
+                tab,
+                radius::CONTROL.min(width / 2.),
+                mix(surface, colors.primary, selected * enter),
+            );
+            unsafe { self.target.PopAxisAlignedClip() };
+        }
+        unsafe {
+            self.target
+                .PushAxisAlignedClip(&tab, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE)
+        };
+        let label = mix(surface, colors.text, enter);
+        let icon = rect(
+            tab.left
+                + if tab.right - tab.left < 64. {
+                    GAP
+                } else {
+                    EDGE
+                },
+            tab.top + (TAB_HEIGHT - FAVICON) / 2.,
+            FAVICON,
+            FAVICON,
+        );
+        if item.url == crate::navigation::HOME
+            || crate::settings::internal(&item.url)
+            || crate::downloads::is_page(&item.url)
+        {
+            let brand = self.brand.clone();
+            self.image(&brand, icon, enter);
+        } else if !self.image(item.icon.as_deref().unwrap_or_default(), icon, enter) {
+            self.icon(Icon::Globe, icon, ICON, mix(surface, colors.icon, enter));
+        }
+        self.write(
+            if item.title.is_empty() {
+                &item.host
+            } else {
+                &item.title
+            },
+            Rect {
+                left: icon.right + GAP,
+                right: tab.right - TAB_CLOSE - 2. * GAP,
+                ..tab
+            },
+            &self.label,
+            label,
+        );
+        if width >= MIN_TAB_WIDTH * 0.75 {
+            let close = super::layout::Layout::close(tab);
+            if close_hover > 0. {
+                self.fill(
+                    close,
+                    radius::SMALL,
+                    mix(
+                        surface,
+                        if pressed {
+                            colors.pressed
+                        } else {
+                            colors.hover
+                        },
+                        close_hover,
+                    ),
+                );
+            }
+            self.icon(
+                Icon::Close,
+                close,
+                TAB_CLOSE_ICON,
+                mix(surface, colors.icon, enter),
+            );
+        }
+        unsafe { self.target.PopAxisAlignedClip() };
+    }
+
     // The paint DC is valid only between BeginPaint and EndPaint. Bind just
     // the header, leaving WebView2's child window out of the render target.
     pub fn paint(
@@ -227,7 +432,7 @@ impl Renderer {
     ) -> Result<()> {
         let layout = state.layout(area.right, dpi);
         use crate::animation::mix;
-        let colors = theme::Palette::transition(self.motion.advance(state, &layout));
+        let colors = self.motion.advance(state, &layout);
         let empty = super::Page::default();
         let page = state.tabs.current().unwrap_or(&empty);
         let address = layout.address;
@@ -237,111 +442,36 @@ impl Renderer {
             self.target.BeginDraw();
             self.target.Clear(Some(&rgb(colors.background)));
         }
-        for (index, item) in state
-            .tabs
-            .pages
-            .iter()
-            .enumerate()
-            .skip(layout.first)
-            .take(layout.count)
+        let strip = rect(0., 0., layout.width - 3. * CAPTION, STRIP);
+        unsafe {
+            self.target
+                .PushAxisAlignedClip(&strip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE)
+        };
+        for page in self.motion.removed() {
+            self.draw_tab(&page, layout.tab.top, false, &colors);
+        }
+        let visible = layout.first..layout.first + layout.count;
+        let dragged = state.drag_x.and_then(|_| {
+            visible
+                .contains(&state.tabs.active)
+                .then_some(state.tabs.active)
+        });
+        for index in visible
+            .filter(|index| Some(*index) != dragged)
+            .chain(dragged)
         {
-            let (selected, enter) = self.motion.tab(item.id);
-            let mut tab = layout.tab_rect(index);
-            if tab.left >= self.motion.close_x {
-                let dx = GAP * self.motion.shift.value;
-                tab.left += dx;
-                tab.right += dx;
-            }
-            let (hover, close_hover) = self.motion.hover(item.id);
-            let surface = mix(
-                mix(colors.background, colors.hover, hover),
-                colors.active_tab,
-                selected,
-            );
-            self.fill(tab, radius::CONTROL, surface);
-            if selected > 0. {
-                self.fill(
-                    rect(
-                        tab.left + GAP,
-                        tab.bottom - INDICATOR,
-                        tab.right - tab.left - 2. * GAP,
-                        INDICATOR,
-                    ),
-                    INDICATOR / 2.,
-                    mix(surface, colors.primary, selected),
-                );
-            }
-            let label = mix(surface, colors.text, enter);
-            let icon = rect(
-                tab.left
-                    + if tab.right - tab.left < 64. {
-                        GAP
-                    } else {
-                        EDGE
-                    },
-                tab.top + S,
-                FAVICON,
-                FAVICON,
-            );
-            if item.url == crate::navigation::HOME
-                || crate::settings::internal(&item.url)
-                || crate::downloads::is_page(&item.url)
-            {
-                let brand = self.brand.clone();
-                self.image(&brand, icon, enter);
-            } else if !self.image(item.icon.as_deref().unwrap_or_default(), icon, enter) {
-                self.write(
-                    &[0xE774],
-                    icon,
-                    &self.small,
-                    mix(surface, colors.icon, enter),
-                );
-            }
-            self.write(
-                if item.title.is_empty() {
-                    &item.host
-                } else {
-                    &item.title
-                },
-                Rect {
-                    left: icon.right + GAP,
-                    right: tab.right - TAB_CLOSE - 2. * GAP,
-                    ..tab
-                },
-                &self.label,
-                label,
-            );
-            let close = super::layout::Layout::close(tab);
-            if close_hover > 0. {
-                self.fill(
-                    close,
-                    radius::SMALL,
-                    mix(
-                        surface,
-                        if state.pressed == Some(Button::TabClose(index)) {
-                            colors.pressed
-                        } else {
-                            colors.hover
-                        },
-                        close_hover,
-                    ),
-                );
-            }
-            self.write(
-                &[0xE8BB],
-                close,
-                &self.system,
-                mix(surface, colors.icon, enter),
+            self.draw_tab(
+                &state.tabs.pages[index],
+                layout.tab.top,
+                state.pressed == Some(Button::TabClose(index)),
+                &colors,
             );
         }
+        unsafe { self.target.PopAxisAlignedClip() };
         self.fill(
             address,
             radius::ADDRESS,
-            if state.editing {
-                colors.primary
-            } else {
-                colors.subtle
-            },
+            mix(colors.outline, colors.primary, self.motion.focus.value),
         );
         self.fill(
             Rect {
@@ -351,18 +481,30 @@ impl Renderer {
                 bottom: address.bottom - DIVIDER,
             },
             radius::ADDRESS - DIVIDER,
-            colors.address,
+            mix(
+                colors.address,
+                colors.address_focus,
+                self.motion.focus.value,
+            ),
+        );
+        let (security_icon, security_color) = if page.address.is_empty() {
+            (Icon::Search, colors.secondary)
+        } else if page.https && page.success {
+            (Icon::Lock, colors.icon)
+        } else if page.url.starts_with("http://") {
+            (Icon::Warning, colors.warning)
+        } else {
+            (Icon::Info, colors.icon)
+        };
+        self.icon(
+            security_icon,
+            rect(address.left + M, address.top, ADDRESS_ICON, ADDRESS_HEIGHT),
+            ADDRESS_ICON,
+            security_color,
         );
         if !state.editing {
-            let mut bounds = layout.address_text();
+            let bounds = layout.address_text();
             if page.address.is_empty() {
-                self.write(
-                    &[0xE721],
-                    rect(bounds.left, address.top, SMALL_ICON, ADDRESS_HEIGHT),
-                    &self.small,
-                    colors.secondary,
-                );
-                bounds.left += SMALL_ICON + S;
                 self.write(
                     &"Поиск или адрес".encode_utf16().collect::<Vec<_>>(),
                     bounds,
@@ -395,7 +537,7 @@ impl Renderer {
         }
         self.bookmarks(&layout, &colors);
         let starred = crate::settings::marked(&page.url);
-        for (i, (button, bounds)) in layout.buttons.into_iter().enumerate() {
+        for (i, (button, mut bounds)) in layout.buttons.into_iter().enumerate() {
             use Button::*;
             let enabled = state.enabled(button);
             let (hover, pressed) = self.motion.button(i);
@@ -403,23 +545,34 @@ impl Renderer {
             if bounds.right <= bounds.left {
                 continue;
             }
+            if button == NewTab {
+                let end = layout.width - CAPTION * 3. - NEW_TAB;
+                bounds = rect(
+                    self.motion.new_tab_x.value.min(end),
+                    bounds.top,
+                    NEW_TAB,
+                    NEW_TAB,
+                );
+            }
             let color = match button {
-                Security if page.https && page.success => colors.primary,
-                Security if page.url.starts_with("http://") => colors.warning,
-                Security => colors.icon,
+                Downloads => mix(colors.icon, colors.primary, self.motion.completion.value),
                 Star if starred => colors.primary,
-                Close if hover > 0. => colors.text,
+                Close if hover > 0. => theme::ON_CLOSE,
                 _ if !enabled => colors.disabled,
                 _ => colors.icon,
             };
             if hover > 0. {
                 let base = if button == Star {
-                    colors.address
+                    mix(
+                        colors.address,
+                        colors.address_focus,
+                        self.motion.focus.value,
+                    )
                 } else {
                     colors.background
                 };
                 let target = if button == Close {
-                    colors.error
+                    theme::CLOSE_HOVER
                 } else {
                     mix(colors.hover, colors.pressed, pressed)
                 };
@@ -429,43 +582,28 @@ impl Renderer {
                     mix(base, target, hover),
                 );
             }
-            if button == Extensions {
-                unsafe {
-                    self.target.SetTransform(&Matrix3x2::translation(
-                        bounds.left + (BUTTON - 20.) / 2.,
-                        bounds.top + (BUTTON - 20.) / 2.,
-                    ));
-                    self.target
-                        .DrawGeometry(&self.vectors.puzzle, self.ink(color), 1.5, None);
-                    self.target.SetTransform(&Matrix3x2::identity());
-                }
-                continue;
-            }
-            let glyph = match button {
-                Back => 0xE72B,
-                Forward => 0xE72A,
-                Reload if page.loading.is_some() => 0xE711,
-                Reload => 0xE72C,
-                Security if page.https && page.success => 0xE72E,
-                Security => 0xE946,
-                NewTab => 0xE710,
-                Close => 0xE8BB,
-                Minimize => 0xE921,
-                Maximize if maximized => 0xE923,
-                Maximize => 0xE922,
-                TabList => 0xE70D,
-                Star if starred => 0xE735,
-                Star => 0xE734,
-                Downloads => 0xE896,
-                Menu => 0xE700,
+            let icon = match button {
+                Back => Icon::Back,
+                Forward => Icon::Forward,
+                Reload if page.loading.is_some() => Icon::Close,
+                Reload => Icon::Reload,
+                Privacy => Icon::Privacy,
+                NewTab => Icon::Plus,
+                Close => Icon::Close,
+                Minimize => Icon::Minus,
+                Maximize if maximized => Icon::Copy,
+                Maximize => Icon::Square,
+                TabList => Icon::Down,
+                Star => Icon::Star,
+                Extensions => Icon::Puzzle,
+                Downloads => Icon::Download,
+                Menu => Icon::Menu,
                 _ => unreachable!(),
             };
-            let format = if system { &self.system } else { &self.icon };
-            self.write(&[glyph], bounds, format, color);
-            if button == Downloads && state.download_in_progress {
-                let badge = rect(bounds.right - EDGE, bounds.top + GAP, GAP, GAP);
-                self.fill(badge, GAP / 2., colors.primary);
+            if button == Downloads && self.motion.progress_alpha.value > 0. {
+                self.download_ring(bounds, &colors);
             }
+            self.icon(icon, bounds, ICON, color);
         }
         unsafe { self.target.EndDraw(None, None) }
     }

@@ -23,15 +23,16 @@ impl Tabs {
     pub fn index(&self, id: usize) -> Option<usize> {
         self.pages.iter().position(|p| p.id == id)
     }
-    pub fn close(&mut self, index: usize) {
+    pub fn close(&mut self, index: usize) -> Page {
         let page = self.pages.remove(index);
         if self.closed.len() == 25 {
             self.closed.remove(0);
         }
-        self.closed.push((index, page.url));
+        self.closed.push((index, page.url.clone()));
         if index < self.active || self.active == self.pages.len() {
             self.active = self.active.saturating_sub(1);
         }
+        page
     }
     pub fn drag(&mut self, to: usize) {
         if to != self.active && to < self.pages.len() {

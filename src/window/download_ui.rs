@@ -22,6 +22,7 @@ pub const PICK: u32 = WM_APP + 4;
 pub const REFRESH: u32 = WM_APP + 5;
 pub const COMMAND: u32 = WM_APP + 6;
 pub const TIMER: usize = 71;
+pub const COMPLETION: usize = 73;
 
 thread_local! {
     static LOADED:Cell<bool>=const{Cell::new(false)};
@@ -65,6 +66,14 @@ fn load(env: &Environment) -> Result<()> {
     }
 }
 
+pub fn clear_since(hwnd: HWND, since: u64) -> Result<()> {
+    ensure_history(hwnd);
+    MODEL
+        .with_borrow_mut(|m| m.clear_since(since))
+        .map_err(|e| Error::new(E_FAIL, e.to_string()))?;
+    refresh(hwnd);
+    Ok(())
+}
 fn save(hwnd: HWND) {
     if let Err(error) = MODEL.with_borrow(Manager::save)
         && !HISTORY_ERROR.replace(true)
@@ -153,6 +162,7 @@ fn pick_one(hwnd: HWND) -> Result<()> {
         );
     });
     save(hwnd);
+    update_indicator(hwnd, false);
     notice(hwnd);
     Ok(())
 }
@@ -186,45 +196,59 @@ pub fn refresh(hwnd: HWND) {
         .into_iter()
         .filter_map(|(id, operation)| Some((id, operation.snapshot().ok()?)))
         .collect::<Vec<_>>();
-    let (changed, released) = MODEL.with_borrow_mut(|model| {
+    let (changed, completed, released) = MODEL.with_borrow_mut(|model| {
         let now = Instant::now();
         let mut changed = false;
+        let mut completed = false;
         let mut released = Vec::new();
         for (id, snapshot) in snapshots {
             if let Some(entry) = model.entries.iter_mut().find(|entry| entry.record.id == id) {
                 let before = entry.record.status;
                 entry.update(snapshot, now);
                 changed |= before != entry.record.status;
+                completed |= before != Status::Complete && entry.record.status == Status::Complete;
                 if entry.can_release() {
                     released.extend(entry.live.take());
                 }
             }
         }
-        (changed, released)
+        (changed, completed, released)
     });
     drop(released);
     if changed {
         save(hwnd);
     }
-    let active = MODEL.with_borrow(|model| {
-        model
-            .entries
-            .iter()
-            .any(|entry| entry.record.status == Status::Downloading)
-    });
-    if UI.with_borrow(|state| state.download_in_progress) != active {
-        super::chrome::update(hwnd, |state| state.download_in_progress = active);
-    }
+    update_indicator(hwnd, completed);
     publish();
 }
 
-fn publish() {
-    let dark = UI.with_borrow(|state| state.dark);
-    let mut views = pages::views();
+fn update_indicator(hwnd: HWND, completed: bool) {
+    let progress = MODEL.with_borrow(Manager::progress);
+    if completed || UI.with_borrow(|state| state.download_progress) != progress {
+        super::chrome::update(hwnd, |state| {
+            state.download_progress = progress;
+            state.download_completed |= completed;
+        });
+    }
+    if completed && unsafe { SetTimer(Some(hwnd), COMPLETION, 650, None) } == 0 {
+        end_completion(hwnd);
+    }
+}
+
+pub fn end_completion(hwnd: HWND) {
+    unsafe {
+        let _ = KillTimer(Some(hwnd), COMPLETION);
+    }
+    super::chrome::update(hwnd, |state| state.download_completed = false);
+}
+
+pub(super) fn publish() {
+    let scheme = UI.with_borrow(|state| state.scheme);
+    let mut views = pages::download_views();
     views.extend(panel::view());
     for view in views {
         let _ = view
-            .publish_downloads(|compact| MODEL.with_borrow(|model| model.payload(dark, compact)));
+            .publish_downloads(|compact| MODEL.with_borrow(|model| model.payload(scheme, compact)));
     }
 }
 
@@ -233,19 +257,26 @@ enum Action {
     ClosePanel,
     Pause(u64),
     Resume(u64),
+    Retry(u64),
     Cancel(u64),
     Open(u64, bool),
+    Folder,
+    Remove(Option<u64>),
+    Relayout,
 }
 
 pub fn command(hwnd: HWND, value: &str, panel: bool) {
     if value == "ready" {
         ensure_history(hwnd);
-        notice(hwnd);
+        publish();
         return;
     }
     let action = match value {
         "all" if panel => Action::OpenPage,
         "close" if panel => Action::ClosePanel,
+        "downloads-folder" => Action::Folder,
+        "clear" => Action::Remove(None),
+        "reflow" if panel => Action::Relayout,
         value => {
             let Some((verb, id)) = value.split_once(':') else {
                 return;
@@ -254,9 +285,11 @@ pub fn command(hwnd: HWND, value: &str, panel: bool) {
             match verb {
                 "pause" => Action::Pause(id),
                 "resume" => Action::Resume(id),
+                "retry" => Action::Retry(id),
                 "cancel" => Action::Cancel(id),
                 "open" => Action::Open(id, false),
                 "folder" => Action::Open(id, true),
+                "remove" => Action::Remove(Some(id)),
                 _ => return,
             }
         }
@@ -290,7 +323,20 @@ pub fn run_command(hwnd: HWND) -> Result<()> {
         }
         Action::Pause(id) => control(hwnd, id, Control::Pause),
         Action::Resume(id) => control(hwnd, id, Control::Resume),
+        Action::Retry(id) => control(hwnd, id, Control::Retry),
         Action::Cancel(id) => control(hwnd, id, Control::Cancel),
+        Action::Folder => paths::open_downloads(hwnd),
+        Action::Relayout => {
+            panel::reposition(hwnd);
+            Ok(())
+        }
+        Action::Remove(id) => {
+            if MODEL.with_borrow_mut(|model| model.remove(id)) {
+                save(hwnd);
+                publish();
+            }
+            Ok(())
+        }
     }
 }
 
@@ -298,6 +344,7 @@ pub fn run_command(hwnd: HWND) -> Result<()> {
 enum Control {
     Pause,
     Resume,
+    Retry,
     Cancel,
 }
 
@@ -311,7 +358,12 @@ fn control(hwnd: HWND, id: u64, control: Control) -> Result<()> {
     };
     match control {
         Control::Pause if status == Status::Downloading => operation.pause()?,
-        Control::Resume if operation.snapshot()?.resumable => operation.resume()?,
+        Control::Resume if status == Status::Paused && operation.snapshot()?.resumable => {
+            operation.resume()?
+        }
+        Control::Retry if status == Status::Interrupted && operation.snapshot()?.resumable => {
+            operation.resume()?
+        }
         Control::Cancel => operation.cancel()?,
         _ => return Ok(()),
     }
@@ -352,10 +404,23 @@ pub fn toggle(hwnd: HWND) -> Result<()> {
     panel::toggle(hwnd)
 }
 
+pub fn dismiss() {
+    panel::dismiss();
+}
+
+pub fn is_panel(hwnd: HWND) -> bool {
+    panel::owns(hwnd)
+}
+
+pub fn reposition(hwnd: HWND) {
+    panel::reposition(hwnd);
+}
+
 pub fn shutdown(hwnd: HWND) {
     panel::close();
     unsafe {
         let _ = KillTimer(Some(hwnd), TIMER);
+        let _ = KillTimer(Some(hwnd), COMPLETION);
     }
     drop(PICKS.take());
     let mut model = MODEL.take();

@@ -13,13 +13,13 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, WPARAM},
+        Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Gdi::{
             ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-            MonitorFromPoint,
+            MonitorFromPoint, ScreenToClient,
         },
         System::LibraryLoader::GetModuleHandleW,
-        UI::WindowsAndMessaging::*,
+        UI::{Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*},
     },
     core::{Error, PCWSTR, Result, w},
 };
@@ -36,10 +36,15 @@ static HWND_PANEL: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static CONTROLLER: RefCell<Option<Rc<Engine>>> = const { RefCell::new(None) };
     static REGISTERED: Cell<bool> = const { Cell::new(false) };
     static GENERATION: Cell<u64> = const { Cell::new(0) };
+    static ANCHOR: Cell<RECT> = Cell::default();
+    static ANIMATE: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn view() -> Option<Rc<Engine>> {
     CONTROLLER.with_borrow(Clone::clone)
+}
+pub fn owns(hwnd: HWND) -> bool {
+    !hwnd.is_invalid() && HWND_PANEL.get() == hwnd
 }
 
 pub fn close() {
@@ -57,11 +62,19 @@ pub fn dismiss() {
     if hwnd.is_invalid() {
         return;
     }
-    if OPACITY.get().is_none() || !animation::enabled() {
+    if OPACITY.get().is_none() || !ANIMATE.get() {
         close();
         return;
     }
-    CLOSING.set(true);
+    if CLOSING.replace(true) {
+        return;
+    }
+    if let Some(view) = view() {
+        let _ = view.panel_motion(false);
+    }
+    unsafe {
+        let _ = EnableWindow(hwnd, false);
+    }
     fade(hwnd);
 }
 fn fade(hwnd: HWND) {
@@ -69,16 +82,24 @@ fn fade(hwnd: HWND) {
         return;
     };
     let closing = CLOSING.get();
-    let running = alpha.advance(
+    let running = alpha.advance_with(
         Instant::now(),
         if closing { 0. } else { 1. },
-        if closing {
-            animation::COLOR
+        if !ANIMATE.get() {
+            0
+        } else if closing {
+            animation::POPUP_CLOSE
         } else {
-            animation::MEDIUM
+            animation::POPUP_OPEN
+        },
+        if closing {
+            animation::ACCEL
+        } else {
+            animation::DECEL
         },
     );
     OPACITY.set(Some(alpha));
+    position(hwnd, alpha.value);
     unsafe {
         if SetLayeredWindowAttributes(
             hwnd,
@@ -88,11 +109,11 @@ fn fade(hwnd: HWND) {
         )
         .is_ok()
             && running
-            && SetTimer(Some(hwnd), FADE, animation::FRAME, None) != 0
+            && super::super::frame_clock::request(hwnd, FADE)
         {
             return;
         }
-        let _ = KillTimer(Some(hwnd), FADE);
+        super::super::frame_clock::cancel(hwnd, FADE);
         if closing {
             close()
         } else {
@@ -106,9 +127,8 @@ fn reveal(hwnd: HWND) {
         if IsWindowVisible(hwnd).as_bool() {
             return;
         }
-        if animation::enabled()
-            && SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LWA_ALPHA).is_ok()
-        {
+        ANIMATE.set(animation::enabled());
+        if ANIMATE.get() && SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LWA_ALPHA).is_ok() {
             OPACITY.set(Some(Tween::new(Instant::now(), 0.)));
             fade(hwnd);
         } else {
@@ -117,13 +137,23 @@ fn reveal(hwnd: HWND) {
         let _ = ShowWindow(hwnd, SW_SHOW);
     }
     if let Some(engine) = view() {
+        let _ = engine.panel_motion(true);
         let _ = engine.focus();
     }
 }
 pub fn toggle(owner: HWND) -> Result<()> {
     if !HWND_PANEL.get().is_invalid() {
         if CLOSING.replace(false) {
-            fade(HWND_PANEL.get())
+            let hwnd = HWND_PANEL.get();
+            unsafe {
+                let _ = EnableWindow(hwnd, true);
+                let _ = SetForegroundWindow(hwnd);
+            }
+            if let Some(view) = view() {
+                let _ = view.panel_motion(true);
+                let _ = view.focus();
+            }
+            fade(hwnd)
         } else {
             dismiss()
         }
@@ -147,9 +177,11 @@ pub fn toggle(owner: HWND) -> Result<()> {
         return Err(e);
     }
     HWND_PANEL.set(hwnd);
+    super::super::chrome::update(owner, |state| state.downloads_open = true);
     let generation = GENERATION.get().wrapping_add(1);
     GENERATION.set(generation);
-    let result = env.create(hwnd, super::super::content::background(), move |result| {
+    let background = UI.with_borrow(|state| state.scheme.palette().surface);
+    let result = env.create(hwnd, background, move |result| {
         if GENERATION.get() != generation || HWND_PANEL.get() != hwnd {
             return;
         }
@@ -175,16 +207,17 @@ fn attach(owner: HWND, hwnd: HWND, engine: Engine) -> Result<()> {
         _ => false,
     })?;
     engine.install_internal_pages(
-        || UI.with_borrow(|s| s.dark),
-        |_| {},
+        || UI.with_borrow(|s| s.scheme),
+        |_, _| {},
         move |value, is_panel| {
             if is_panel && HWND_PANEL.get() == hwnd {
-                if value == "ready" {
+                if value == "rendered" {
                     unsafe {
                         let _ = PostMessageW(Some(hwnd), REVEAL, WPARAM(0), LPARAM(0));
                     }
+                } else {
+                    command(owner, value, true);
                 }
-                command(owner, value, true);
             }
         },
     )?;
@@ -192,13 +225,13 @@ fn attach(owner: HWND, hwnd: HWND, engine: Engine) -> Result<()> {
     engine.navigate(downloads::PANEL)?;
     let engine = Rc::new(engine);
     CONTROLLER.set(Some(engine));
-    if unsafe { SetTimer(Some(hwnd), FALLBACK, 1000, None) } == 0 {
-        reveal(hwnd)
+    if unsafe { SetTimer(Some(hwnd), FALLBACK, 5000, None) } == 0 {
+        return Err(Error::from_thread());
     }
     Ok(())
 }
 
-fn create(owner: HWND) -> Result<HWND> {
+fn anchor(owner: HWND) -> RECT {
     let layout = super::super::chrome::layout(owner);
     let dpi = super::super::frame::dpi(owner);
     let anchor = layout
@@ -211,6 +244,75 @@ fn create(owner: HWND) -> Result<HWND> {
         x: pixels(anchor, dpi),
         y: pixels(HEADER, dpi),
     };
+    unsafe {
+        let _ = ClientToScreen(owner, &mut point);
+        let mut monitor = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let mut width = pixels(DOWNLOAD_PANEL_WIDTH, dpi);
+        let count = super::MODEL.with_borrow(|model| model.entries.len());
+        let height_dip = if count == 0 {
+            156.
+        } else {
+            (112. + 106. * count as f32).min(DOWNLOAD_PANEL_HEIGHT)
+        };
+        let mut height = pixels(height_dip, dpi);
+        let mut x = point.x - width;
+        let mut y = point.y;
+        if GetMonitorInfoW(
+            MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST),
+            &mut monitor,
+        )
+        .as_bool()
+        {
+            let work = monitor.rcWork;
+            width = width.min(work.right - work.left);
+            height = height.min(work.bottom - work.top);
+            x = x.clamp(work.left, work.right - width);
+            y = y.clamp(work.top, work.bottom - height);
+        }
+        RECT {
+            left: x,
+            top: y,
+            right: x + width,
+            bottom: y + height,
+        }
+    }
+}
+
+fn position(hwnd: HWND, progress: f32) {
+    let bounds = ANCHOR.get();
+    let offset = pixels(
+        animation::POPUP_OFFSET * (1. - progress),
+        super::super::frame::dpi(hwnd),
+    );
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            bounds.left,
+            bounds.top - offset,
+            bounds.right - bounds.left,
+            bounds.bottom - bounds.top,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        );
+    }
+}
+
+pub fn reposition(owner: HWND) {
+    let hwnd = HWND_PANEL.get();
+    if !hwnd.is_invalid() {
+        let bounds = anchor(owner);
+        if ANCHOR.replace(bounds) != bounds {
+            position(hwnd, OPACITY.get().map_or(1., |opacity| opacity.value));
+        }
+    }
+}
+
+fn create(owner: HWND) -> Result<HWND> {
+    let bounds = anchor(owner);
+    ANCHOR.set(bounds);
     unsafe {
         let instance = GetModuleHandleW(None)?.into();
         if !REGISTERED.get() {
@@ -226,36 +328,15 @@ fn create(owner: HWND) -> Result<HWND> {
             }
             REGISTERED.set(true);
         }
-        let _ = ClientToScreen(owner, &mut point);
-        let mut monitor = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        let mut width = pixels(DOWNLOAD_PANEL_WIDTH, dpi);
-        let mut height = pixels(DOWNLOAD_PANEL_HEIGHT, dpi);
-        let mut x = point.x - width;
-        let mut y = point.y;
-        if GetMonitorInfoW(
-            MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST),
-            &mut monitor,
-        )
-        .as_bool()
-        {
-            let work = monitor.rcWork;
-            width = width.min(work.right - work.left);
-            height = height.min(work.bottom - work.top);
-            x = x.clamp(work.left, work.right - width);
-            y = y.clamp(work.top, work.bottom - height);
-        }
         CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_LAYERED,
             CLASS,
             w!("Veyra Downloads"),
             WS_POPUP | WS_CLIPCHILDREN,
-            x,
-            y,
-            width,
-            height,
+            bounds.left,
+            bounds.top,
+            bounds.right - bounds.left,
+            bounds.bottom - bounds.top,
             Some(owner),
             None,
             Some(instance),
@@ -264,29 +345,60 @@ fn create(owner: HWND) -> Result<HWND> {
     }
 }
 
+fn clicked_button(hwnd: HWND, next: HWND) -> bool {
+    unsafe {
+        let owner = GetWindow(hwnd, GW_OWNER).unwrap_or_default();
+        let mut pt = POINT::default();
+        next == owner
+            && !owner.is_invalid()
+            && GetCursorPos(&mut pt).is_ok()
+            && ScreenToClient(owner, &mut pt).as_bool()
+            && super::super::chrome::layout(owner).hit(pt.x, pt.y) == Some(Button::Downloads)
+    }
+}
+
 unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match message {
-        REVEAL => {
-            // Populate the panel before the first frame instead of waiting for the progress timer.
-            if let Some(engine) = view() {
-                let dark = UI.with_borrow(|state| state.dark);
-                let _ = engine.publish_downloads(|compact| {
-                    super::MODEL.with_borrow(|model| model.payload(dark, compact))
-                });
-            }
-            reveal(hwnd)
+        REVEAL => reveal(hwnd),
+        WM_TIMER if wp.0 == FALLBACK => close(),
+        WM_TIMER if wp.0 == FADE => {
+            super::super::frame_clock::cancel(hwnd, FADE);
+            fade(hwnd)
         }
-        WM_TIMER if wp.0 == FALLBACK => reveal(hwnd),
-        WM_TIMER if wp.0 == FADE => fade(hwnd),
+        WM_SETTINGCHANGE => {
+            ANIMATE.set(animation::enabled());
+            if OPACITY.get().is_some() && !ANIMATE.get() {
+                fade(hwnd);
+            }
+        }
+        WM_ACTIVATE if wp.0 as u16 == WA_INACTIVE as u16 => {
+            if !clicked_button(hwnd, HWND(lp.0 as _)) {
+                dismiss();
+            }
+        }
         WM_DESTROY => {
+            super::super::frame_clock::cancel(hwnd, FADE);
             OPACITY.set(None);
             CLOSING.set(false);
             if HWND_PANEL.get() == hwnd {
                 HWND_PANEL.take();
                 drop(CONTROLLER.take());
+                if let Ok(owner) = unsafe { GetWindow(hwnd, GW_OWNER) } {
+                    super::super::chrome::update(owner, |state| state.downloads_open = false);
+                }
             }
         }
         WM_SIZE | WM_MOVE => {
+            if message == WM_SIZE {
+                let area = super::super::frame::client(hwnd);
+                let _ = super::super::content::round(
+                    hwnd,
+                    area.right,
+                    area.bottom,
+                    crate::theme::radius::PANEL,
+                    super::super::frame::dpi(hwnd),
+                );
+            }
             if let Some(view) = view() {
                 if message == WM_MOVE {
                     let _ = view.moved();

@@ -2,7 +2,7 @@ mod draw;
 pub mod layout;
 pub(crate) mod menu;
 mod motion;
-mod symbols;
+pub(crate) mod symbols;
 mod vectors;
 pub use draw::font_family;
 
@@ -13,8 +13,11 @@ use layout::Button;
 #[derive(Default)]
 pub struct State {
     pub mode: Mode,
-    pub dark: bool,
-    pub download_in_progress: bool,
+    pub scheme: crate::theme::Scheme,
+    pub download_progress: Option<f32>,
+    pub download_completed: bool,
+    pub downloads_open: bool,
+    pub drag_x: Option<f32>,
     pub editing: bool,
     pub bar: Vec<(Button, f32)>,
     pub confirmation: bool,
@@ -34,6 +37,7 @@ pub struct Page {
     pub pending_title: bool,
     pub presentable: bool,
     pub ready: bool,
+    pub deferred: bool,
     pub back: bool,
     pub forward: bool,
     pub loading: Option<u64>,
@@ -52,7 +56,7 @@ impl Page {
             let label = if url == crate::new_tab::URL {
                 "Новая вкладка"
             } else {
-                "Downloads"
+                "Загрузки"
             };
             self.host = label.encode_utf16().collect();
             self.https = false;
@@ -92,6 +96,10 @@ impl Page {
 }
 
 impl State {
+    pub fn bookmarks_visible(&self) -> bool {
+        !self.bar.is_empty() && !crate::settings::read(|preferences| preferences.hide_bar)
+    }
+
     pub fn layout(&self, width: i32, dpi: u32) -> layout::Layout {
         let mut layout = layout::Layout::new(width, dpi, self.tabs.pages.len(), self.tabs.active);
         let last = self.tabs.pages.len().saturating_sub(layout.count);
@@ -100,7 +108,7 @@ impl State {
             .get()
             .clamp(layout.first, self.tabs.active.min(last));
         self.first_visible.set(layout.first);
-        if !crate::settings::read(|p| p.hide_bar) {
+        if self.bookmarks_visible() {
             layout.bookmarks(&self.bar);
         }
         layout
@@ -113,7 +121,7 @@ impl State {
             Back => page.is_some_and(|p| p.back),
             Forward => page.is_some_and(|p| p.forward),
             Reload => page.is_some_and(|p| p.ready),
-            Security => false,
+            Privacy => true,
             TabList | Minimize | Maximize | Close | Menu => true,
             TabClose(_) | NewTab | Tab(_) | Address => true,
             Downloads => true,
@@ -178,6 +186,15 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn empty_strip_has_no_tab_hit_before_start_or_after_last_close() {
+        let state = State::default();
+        let layout = state.layout(1200, 96);
+        assert_eq!((layout.first, layout.count), (0, 0));
+        assert_eq!(layout.hit(20, 20), Some(Button::NewTab));
+        assert_eq!(layout.hit(50, 20), None);
     }
     #[test]
     fn unavailable_actions_stay_disabled() {

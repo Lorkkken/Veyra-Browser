@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use windows::{
     Win32::{
         Foundation::{D2DERR_RECREATE_TARGET, HWND, LPARAM, WPARAM},
@@ -21,6 +21,7 @@ use crate::{
 thread_local! {
     pub(super) static UI: RefCell<State> = RefCell::new(State::default());
     static RENDERER: RefCell<Option<Renderer>> = const { RefCell::new(None) };
+    static TAB_GRAB: Cell<Option<(f32, f32)>> = const { Cell::new(None) };
 }
 
 pub fn invalidate(hwnd: HWND) {
@@ -35,18 +36,19 @@ pub fn update(hwnd: HWND, f: impl FnOnce(&mut State)) {
 }
 
 pub fn theme(hwnd: HWND, mode: Mode) {
-    let dark = mode.is_dark();
+    let scheme = mode.resolve();
     update(hwnd, |s| {
         s.mode = mode;
-        s.dark = dark;
+        s.scheme = scheme;
     });
     super::content::invalidate(hwnd);
     if super::pages::views().is_empty() {
         return;
     }
-    super::pages::update_theme(dark);
+    super::pages::update_theme(scheme);
     super::preferences::refresh();
-    super::download_ui::notice(hwnd);
+    super::download_ui::publish();
+    super::popup::refresh();
 }
 
 pub fn system_changed(hwnd: HWND) {
@@ -64,11 +66,20 @@ pub fn system_changed(hwnd: HWND) {
 pub fn measure(hwnd: HWND) -> Result<()> {
     let bar = RENDERER.with_borrow_mut(|r| -> Result<_> {
         if r.is_none() {
-            *r = Some(Renderer::new(UI.with_borrow(|s| s.dark))?);
+            *r = Some(Renderer::new(UI.with_borrow(|s| s.scheme))?);
         }
         Ok(r.as_ref().unwrap().measure_bar())
     })?;
-    update(hwnd, |s| s.bar = bar);
+    let height_changed = UI.with_borrow_mut(|state| {
+        let visible = state.bookmarks_visible();
+        state.bar = bar;
+        visible != state.bookmarks_visible()
+    });
+    if height_changed {
+        super::layout(hwnd);
+    } else {
+        invalidate(hwnd);
+    }
     Ok(())
 }
 pub fn popup_paint(
@@ -80,13 +91,20 @@ pub fn popup_paint(
 ) -> Result<()> {
     RENDERER.with_borrow_mut(|r| {
         if let Some(renderer) = r {
-            renderer.popup(dc, area, dpi, rows, corner, UI.with_borrow(|s| s.dark))?;
+            renderer.popup(dc, area, dpi, rows, corner, UI.with_borrow(|s| s.scheme))?;
         }
         Ok(())
     })
 }
 pub fn release() {
     drop(RENDERER.take());
+}
+pub fn close_tab(page: crate::ui::Page) {
+    RENDERER.with_borrow_mut(|renderer| {
+        if let Some(renderer) = renderer {
+            renderer.close_tab(page);
+        }
+    });
 }
 
 pub const MOTION_TIMER: usize = 72;
@@ -101,35 +119,40 @@ pub fn paint(hwnd: HWND) -> Result<()> {
         super::content::paint(
             dc,
             &exposed,
-            UI.with_borrow(|s| crate::theme::palette(s.dark).background),
+            UI.with_borrow(|s| s.scheme.palette().background),
         );
     }
     let dpi = frame::dpi(hwnd);
     let maximized = unsafe { IsZoomed(hwnd) }.as_bool();
+    let mut address_colors = None;
     let result: Result<()> = RENDERER.with_borrow_mut(|renderer| {
         if area.right <= 0 || area.bottom <= 0 || paint.rcPaint.top >= area.bottom {
             return Ok(());
         }
         if renderer.is_none() {
-            *renderer = Some(Renderer::new(UI.with_borrow(|s| s.dark))?);
+            *renderer = Some(Renderer::new(UI.with_borrow(|s| s.scheme))?);
         }
         if let Some(renderer) = renderer {
             UI.with_borrow(|state| renderer.paint(dc, area, dpi, state, maximized))?;
-            unsafe {
-                if renderer.running() {
-                    if SetTimer(Some(hwnd), MOTION_TIMER, crate::animation::FRAME, None) == 0 {
-                        renderer.finish_motion();
-                        invalidate(hwnd);
-                    }
-                } else {
-                    let _ = KillTimer(Some(hwnd), MOTION_TIMER);
+            if UI.with_borrow(|state| state.editing) {
+                address_colors = Some(renderer.address_colors());
+            }
+            if renderer.running() {
+                if !super::frame_clock::request(hwnd, MOTION_TIMER) {
+                    renderer.finish_motion();
+                    invalidate(hwnd);
                 }
+            } else {
+                super::frame_clock::cancel(hwnd, MOTION_TIMER);
             }
         }
         Ok(())
     });
     unsafe {
         let _ = EndPaint(hwnd, &paint);
+    }
+    if let Some((text, background)) = address_colors {
+        super::address::sync_colors(text, background);
     }
     match result {
         Err(error) if error.code() == D2DERR_RECREATE_TARGET => {
@@ -146,31 +169,58 @@ pub fn layout(hwnd: HWND) -> Layout {
     let dpi = frame::dpi(hwnd);
     UI.with_borrow(|s| s.layout(width, dpi))
 }
+pub fn hit(layout: &Layout, x: i32, y: i32) -> Option<Button> {
+    RENDERER
+        .try_with(|renderer| {
+            UI.with(|state| {
+                if let Ok(renderer) = renderer.try_borrow()
+                    && let Some(renderer) = renderer.as_ref()
+                    && let Ok(state) = state.try_borrow()
+                {
+                    return renderer.hit(layout, &state, x, y);
+                }
+                layout.hit(x, y)
+            })
+        })
+        .unwrap_or(None)
+}
+
 pub fn mouse(hwnd: HWND, msg: u32, lp: LPARAM) -> Result<()> {
     let layout = layout(hwnd);
+    let pt = frame::point(lp);
     let hit = if msg == WM_MOUSELEAVE || msg == WM_CAPTURECHANGED {
         None
     } else {
-        let pt = frame::point(lp);
-        layout
-            .hit(pt.x, pt.y)
-            .filter(|&b| UI.with_borrow(|s| s.enabled(b)))
+        hit(&layout, pt.x, pt.y).filter(|&b| UI.with_borrow(|s| s.enabled(b)))
     };
     let (hovered, pressed) = UI.with_borrow(|s| (s.hovered, s.pressed));
-    let index = layout.index(frame::point(lp).x);
-    let on_tab = matches!(hit, Some(Button::Tab(_) | Button::TabClose(_)));
+    let tab = match hit {
+        Some(Button::Tab(i) | Button::TabClose(i)) => Some(i),
+        _ => None,
+    };
+    let x = pt.x as f32 / layout.scale;
     if msg == WM_MOUSEMOVE
-        && matches!(pressed, Some(Button::Tab(_)))
-        && on_tab
-        && UI.with_borrow(|s| s.tabs.active != index)
+        && let Some((start, offset)) = TAB_GRAB.get()
+        && ((x - start).abs() >= crate::theme::metrics::GAP
+            || UI.with_borrow(|s| s.drag_x.is_some()))
     {
-        update(hwnd, |s| s.tabs.drag(index));
+        let left = x - offset;
+        let width = layout.tab.right - layout.tab.left;
+        let target = layout.index(((left + width / 2.) * layout.scale) as i32);
+        update(hwnd, |s| {
+            s.drag_x = Some(left);
+            s.tabs.drag(target);
+        });
+        super::session::schedule(hwnd);
+    }
+    if msg == WM_LBUTTONDOWN && hit != Some(Button::Downloads) {
+        super::download_ui::dismiss();
     }
     if msg == WM_LBUTTONDOWN && hit != Some(Button::Address) {
         super::address::hide();
     }
     match msg {
-        WM_RBUTTONUP if on_tab => super::popup::tab(hwnd, index)?,
+        WM_RBUTTONUP if tab.is_some() => super::popup::tab(hwnd, tab.unwrap())?,
         WM_RBUTTONUP
             if matches!(
                 hit,
@@ -190,7 +240,7 @@ pub fn mouse(hwnd: HWND, msg: u32, lp: LPARAM) -> Result<()> {
                 super::preferences::open_mark(hwnd, i, true)?;
             }
         }
-        WM_MBUTTONUP if on_tab => super::pages::close(hwnd, index)?,
+        WM_MBUTTONUP if tab.is_some() => super::pages::close(hwnd, tab.unwrap())?,
 
         WM_MOUSEMOVE if hovered != hit => {
             if hit.is_some() && hovered.is_none() {
@@ -212,13 +262,24 @@ pub fn mouse(hwnd: HWND, msg: u32, lp: LPARAM) -> Result<()> {
                 let _ = SetCapture(hwnd);
             }
             update(hwnd, |s| s.pressed = hit);
-            if matches!(hit, Some(Button::Tab(_))) {
+            if let Some(Button::Tab(index)) = hit {
+                TAB_GRAB.set(Some((x, x - layout.tab_rect(index).left)));
                 super::pages::select(hwnd, index)?;
             }
         }
-        WM_CAPTURECHANGED if pressed.is_some() => update(hwnd, |s| s.pressed = None),
+        WM_CAPTURECHANGED if pressed.is_some() => {
+            TAB_GRAB.set(None);
+            update(hwnd, |s| {
+                s.pressed = None;
+                s.drag_x = None;
+            });
+        }
         WM_LBUTTONUP if pressed.is_some() => {
-            update(hwnd, |s| s.pressed = None);
+            TAB_GRAB.set(None);
+            update(hwnd, |s| {
+                s.pressed = None;
+                s.drag_x = None;
+            });
             unsafe {
                 if GetCapture() == hwnd {
                     ReleaseCapture()?;
@@ -231,7 +292,7 @@ pub fn mouse(hwnd: HWND, msg: u32, lp: LPARAM) -> Result<()> {
             } else if let Some(button) = hit
                 && hit == pressed
             {
-                if matches!(button, Button::TabClose(_)) {
+                if let Button::TabClose(index) = button {
                     super::pages::close(hwnd, index)?;
                 } else {
                     activate(hwnd, button)?;
@@ -256,6 +317,7 @@ fn activate(hwnd: HWND, button: Button) -> Result<()> {
         Overflow => super::popup::overflow(hwnd),
         TabList => super::popup::tabs(hwnd),
         Extensions => super::pages::open(hwnd, usize::MAX, crate::settings::EXTENSIONS.into()),
+        Privacy => super::pages::open(hwnd, usize::MAX, crate::settings::PRIVACY.into()),
         Downloads => super::download_ui::toggle(hwnd),
         NewTab => super::pages::new_tab(hwnd),
         Back => execute(Command::Back),
@@ -283,5 +345,23 @@ fn activate(hwnd: HWND, button: Button) -> Result<()> {
             )
         },
         _ => Ok(()),
+    }
+}
+
+pub fn maximize_hover(hwnd: HWND, over: bool) {
+    let current = UI.with_borrow(|s| s.hovered);
+    if over && current != Some(Button::Maximize) {
+        let mut track = TRACKMOUSEEVENT {
+            cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+            dwFlags: TME_LEAVE | TME_NONCLIENT,
+            hwndTrack: hwnd,
+            ..Default::default()
+        };
+        unsafe {
+            let _ = TrackMouseEvent(&mut track);
+        }
+        update(hwnd, |s| s.hovered = Some(Button::Maximize));
+    } else if !over && current == Some(Button::Maximize) {
+        update(hwnd, |s| s.hovered = None);
     }
 }

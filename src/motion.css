@@ -1,24 +1,34 @@
+:root { color-scheme:light }
+:root:is([data-theme=dark],[data-theme=veyra]) { color-scheme:dark }
+svg:not([xmlns]) {
+  width:var(--icon-size); height:var(--icon-size); flex:none;
+  fill:none; stroke:currentColor; stroke-width:var(--stroke);
+  stroke-linecap:round; stroke-linejoin:round;
+}
 ::selection { background:var(--selection); color:var(--on-selection) }
 @media (prefers-reduced-motion: no-preference) {
-  body, main, article, form, input, select, dialog, button, a, a span, #empty {
-    transition: background-color var(--long) var(--ease), color var(--long) var(--ease),
-                border-color var(--long) var(--ease);
+  button, summary, a, select, input, .choice, form {
+    transition:background-color var(--short) var(--ease), color var(--short) var(--ease),
+               border-color var(--short) var(--ease);
   }
-  button, a {
-    transition-duration: var(--short);
-    transition-property: background-color, color, border-color, transform;
+  :is(button, summary, a, .choice):active { transition-duration:var(--press) }
+  :root.changing-theme, .changing-theme :is(body,main,aside,nav,article,form,input,select,
+    dialog,button,summary,a,span,small,p,output,.choice,.file-icon,.details,.track,.menu,#empty) {
+    transition:background-color var(--long) var(--ease), color var(--long) var(--ease),
+               border-color var(--long) var(--ease);
   }
-  button:active, nav a:active { transition-duration:var(--press); }
-  dialog[open] { animation: enter var(--dialog-open) var(--enter); }
-  dialog[open]::backdrop { animation: shade var(--dialog-open) var(--enter); }
+  dialog[open], nav.flyout:not([hidden]) {
+    animation:enter var(--popup-open) var(--enter);
+  }
+  dialog[open]::backdrop { animation:shade var(--popup-open) var(--enter) }
   @supports (transition-behavior: allow-discrete) {
-    dialog:not([open]), dialog:not([open])::backdrop {
-      opacity: 0;
-      transition: opacity var(--switch) var(--exit),
-                  display var(--switch) allow-discrete, overlay var(--switch) allow-discrete;
-      pointer-events: none;
+    dialog:not([open]), dialog:not([open])::backdrop, nav.flyout[hidden] {
+      opacity:0;
+      transition:opacity var(--popup-close) var(--exit),
+                 display var(--popup-close) allow-discrete, overlay var(--popup-close) allow-discrete;
+      pointer-events:none;
     }
   }
-  @keyframes enter { from { opacity: 0; transform: translateY(6px); } }
-  @keyframes shade { from { opacity: 0; } }
+  @keyframes enter { from { opacity:0; transform:translateY(4px) } }
+  @keyframes shade { from { opacity:0 } }
 }

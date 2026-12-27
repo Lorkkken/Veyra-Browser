@@ -9,13 +9,15 @@ use crate::{
 };
 use windows::{Win32::Foundation::HWND, core::Result};
 
-use crate::ui::menu::Action;
+use crate::ui::{menu::Action, symbols::Icon};
 use Action::*;
 impl Action {
     pub(super) fn run(self, owner: HWND, middle: bool, right: bool) -> Result<()> {
         match self {
+            Suggestion(i) => crate::window::address::choose(owner, i),
             Unavailable => Ok(()),
             Settings => pages::open(owner, usize::MAX, settings::GENERAL.into()),
+            History => pages::open(owner, usize::MAX, settings::VISITS.into()),
             Downloads => download_ui::open_page(owner),
             Library => preferences::library(owner, None),
             Create => preferences::library(owner, Some(String::new())),
@@ -63,22 +65,14 @@ pub fn main_menu(owner: HWND) -> Result<()> {
         super::dismiss();
         return Ok(());
     }
-    let rows = [
-        ("Новое приватное окно", Unavailable),
-        ("История", Unavailable),
-        ("Загрузки", Downloads),
-        ("Библиотека", Library),
-        ("Диспетчер задач", Unavailable),
-        ("Настройки", Settings),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(i, (text, action))| {
-        let mut row = Row::new(text, 0, action);
-        row.symbol = Some(i);
-        row
-    })
-    .collect();
+    let rows = vec![
+        Row::new("Новое приватное окно", Icon::Private, Unavailable),
+        Row::new("История", Icon::History, History),
+        Row::new("Загрузки", Icon::Download, Downloads),
+        Row::new("Библиотека", Icon::Library, Library),
+        Row::new("Диспетчер задач", Icon::Cpu, Unavailable),
+        Row::new("Настройки", Icon::Settings, Settings),
+    ];
     show(owner, rows, true)
 }
 pub fn tab(owner: HWND, i: usize) -> Result<()> {
@@ -86,13 +80,13 @@ pub fn tab(owner: HWND, i: usize) -> Result<()> {
     show(
         owner,
         vec![
-            Row::new("Новая вкладка", 0xE710, New),
-            Row::new("Обновить", 0xE72C, Reload(i)),
-            Row::new("Дублировать", 0xE8C8, Duplicate(i)),
-            Row::new("Закрыть", 0xE8BB, Close(i)),
+            Row::new("Новая вкладка", Icon::Plus, New),
+            Row::new("Обновить", Icon::Reload, Reload(i)),
+            Row::new("Дублировать", Icon::Copy, Duplicate(i)),
+            Row::new("Закрыть", Icon::Close, Close(i)),
             Row::new(
                 "Восстановить",
-                0xE7A7,
+                Icon::Restore,
                 if restore { Restore } else { Unavailable },
             ),
         ],
@@ -113,7 +107,11 @@ pub fn tabs(owner: HWND) -> Result<()> {
                 };
                 Row::new(
                     &String::from_utf16_lossy(text),
-                    if i == s.tabs.active { 0xE73E } else { 0xE774 },
+                    if i == s.tabs.active {
+                        Icon::Check
+                    } else {
+                        Icon::Globe
+                    },
                     Select(i),
                 )
             })
@@ -125,21 +123,21 @@ pub fn bookmarks(owner: HWND, hit: Option<Button>) -> Result<()> {
     let mut rows = Vec::new();
     if let Some(Button::Mark(i)) = hit {
         rows.extend([
-            Row::new("Открыть в новой вкладке", 0xE8A7, VisitNew(i)),
-            Row::new("Изменить закладку", 0xE70F, Edit(i)),
-            Row::new("Удалить закладку", 0xE74D, Delete(i)),
+            Row::new("Открыть в новой вкладке", Icon::External, VisitNew(i)),
+            Row::new("Изменить закладку", Icon::Pencil, Edit(i)),
+            Row::new("Удалить закладку", Icon::Trash, Delete(i)),
         ]);
     }
     rows.extend([
-        Row::new("Создать папку", 0xE8F4, Create),
-        Row::new("Библиотека", 0xE734, Library),
+        Row::new("Создать папку", Icon::NewFolder, Create),
+        Row::new("Библиотека", Icon::Library, Library),
         Row::new(
             if settings::read(|p| p.hide_bar) {
                 "Показать панель"
             } else {
                 "Скрыть панель"
             },
-            0xE8A1,
+            Icon::Panel,
             Toggle,
         ),
     ]);
@@ -151,10 +149,10 @@ pub fn folder(owner: HWND, i: usize) -> Result<()> {
             .iter()
             .enumerate()
             .filter(|(_, b)| p.groups.get(i) == Some(&b.group))
-            .map(|(j, b)| Row::new(&b.title, 0xE774, Visit(j)))
+            .map(|(j, b)| Row::new(&b.title, Icon::Globe, Visit(j)))
             .collect::<Vec<_>>()
     });
-    rows.push(Row::new("Библиотека", 0xE734, Library));
+    rows.push(Row::new("Библиотека", Icon::Library, Library));
     show(owner, rows, false)
 }
 pub fn overflow(owner: HWND) -> Result<()> {
@@ -165,8 +163,10 @@ pub fn overflow(owner: HWND) -> Result<()> {
                 .iter()
                 .skip(visible)
                 .filter_map(|(button, _)| match *button {
-                    Button::Mark(i) => Some(Row::new(&p.bookmarks.get(i)?.title, 0xE774, Visit(i))),
-                    Button::Folder(i) => Some(Row::new(p.groups.get(i)?, 0xE838, Group(i))),
+                    Button::Mark(i) => {
+                        Some(Row::new(&p.bookmarks.get(i)?.title, Icon::Globe, Visit(i)))
+                    }
+                    Button::Folder(i) => Some(Row::new(p.groups.get(i)?, Icon::Folder, Group(i))),
                     _ => None,
                 })
                 .collect()

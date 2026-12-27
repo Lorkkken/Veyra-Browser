@@ -25,6 +25,7 @@ fn action(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<usize> {
         (true, false, 0x44) if !shift => 21,
         (true, false, 0x42) if shift => 22,
         (true, false, 0x4A) => 20,
+        (true,false,0x48) if !shift=>23,
         _ => return None,
     })
 }
@@ -43,10 +44,26 @@ pub fn filter(hwnd: HWND, msg: &MSG) -> bool {
     if !matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN) {
         return false;
     }
+    if address::editing() {
+        match address::key(hwnd, msg.wParam.0, unsafe {
+            GetKeyState(VK_SHIFT.0 as i32) < 0
+        }) {
+            Ok(true) => return true,
+            Err(e) => {
+                show_error(&e);
+                return true;
+            }
+            _ => {}
+        }
+    }
     if address::editing() && matches!(msg.wParam.0, 13 | 27) {
         if let Err(e) = address::finish(hwnd, msg.wParam.0 == 13) {
             show_error(&e);
         }
+        return true;
+    }
+    if msg.wParam.0 == 27 && super::download_ui::is_panel(msg.hwnd) {
+        super::download_ui::dismiss();
         return true;
     }
     post(hwnd, msg.wParam.0 as u32)
@@ -81,6 +98,7 @@ pub fn run(hwnd: HWND, choice: usize) -> Result<()> {
         }
         22 => super::preferences::toggle_bar(hwnd),
         20 => super::download_ui::open_page(hwnd),
+        23=>pages::open(hwnd,usize::MAX,crate::settings::VISITS.into()),
         _ => Ok(()),
     }
 }

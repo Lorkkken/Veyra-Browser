@@ -7,14 +7,13 @@
 <title>Новая вкладка</title>
 <style>
 @colors@
-:root { color-scheme:light; font:14px/1.2 "Segoe UI Variable","Segoe UI",sans-serif; background:var(--background); color:var(--text) }
-:root[data-theme=dark] { color-scheme:dark }
+@home-css@
+:root { font:14px/1.2 "Segoe UI Variable","Segoe UI",sans-serif; background:var(--background); color:var(--text) }
 * { box-sizing:border-box }
 body { margin:0; display:grid; min-height:100vh; place-items:center; padding:16px }
 main { width:min(100%,560px); text-align:center }
 h1 { display:flex; align-items:center; justify-content:center; gap:12px; font-size:32px; font-weight:600; letter-spacing:-.04em; margin:0 }
 .mark { width:52px; height:52px; object-fit:contain }
-svg { fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; width:18px; height:18px; flex:none }
 time { display:block; font-size:40px; font-weight:400; margin-top:16px; font-variant-numeric:tabular-nums }
 #date { margin-top:4px; font-size:12px; color:var(--secondary) }
 #date::first-letter { text-transform:uppercase }
@@ -28,52 +27,93 @@ a:active { background:var(--pressed) }
 #custom { position:fixed; bottom:16px; right:16px; display:grid; place-items:center; width:36px; height:36px; border-radius:var(--customize); border:1px solid var(--subtle); background:var(--search-bg) }
 #custom:hover { background:var(--hover) }
 nav { position:fixed; right:16px; bottom:60px; padding:8px; background:var(--surface); border-radius:var(--input); border:1px solid var(--subtle) }
-nav a { display:block }
+nav a { display:flex; align-items:center; gap:8px; min-height:var(--target) }
+form { position:relative }
+#results { position:absolute; top:calc(100% + 4px); left:0; right:0; max-height:36vh; overflow:auto; padding:4px; background:var(--surface); border:1px solid var(--outline); border-radius:var(--card); z-index:1 }
+#results button { padding:8px 12px; min-height:32px; border:0; border-radius:var(--control); color:var(--text); background:none; font:inherit; width:100%; text-align:left; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+#results button:hover,#results button[aria-selected=true] { background:var(--hover) }
 </style>
 </head>
-<body>
-<main>
+<body class="home-view">
+@icons@
+<main class="home-center">
 <h1><img class="mark" src="/veyra-128.png" alt="" width="52" height="52">Veyra Browser</h1>
 <time></time>
-<div id="date"></div>
-<form role="search">
-<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="M15 15L21 21"/></svg>
-<input id="query" placeholder="Поиск или адрес" aria-label="Поиск или адрес" autocomplete="off" spellcheck="false" maxlength="4096" required>
+<div id="date" class="date"></div>
+<form class="query" role="search">
+<svg aria-hidden="true"><use href="#lucide-search"/></svg>
+<input id="query" role="combobox" aria-controls="results" aria-expanded="false" placeholder="Поиск или адрес" aria-label="Поиск или адрес" autocomplete="off" spellcheck="false" maxlength="4096" required>
+<div id="results" role="listbox" hidden></div>
 </form>
+<div class="links-home"></div>
 </main>
 <a id="custom" href="https://settings.veyra.invalid/" aria-label="Настроить" title="Настроить" aria-expanded="false">
-<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4-1L20 7l-3-3L5 16zM14 7l3 3"/></svg></a>
-<nav hidden aria-label="Настроить">
-<a href="https://settings.veyra.invalid/">Тема и поисковая система</a>
-<a href="https://www.google.com/">Google</a>
-<a href="https://www.wikipedia.org/">Wikipedia</a>
-<a href="https://www.youtube.com/">YouTube</a>
-<a href="https://github.com/">GitHub</a>
+<svg aria-hidden="true"><use href="#lucide-pencil"/></svg></a>
+<nav class="flyout" hidden aria-label="Настроить">
+<a href="https://settings.veyra.invalid/"><svg aria-hidden="true"><use href="#lucide-settings"/></svg>Настройки</a>
 </nav>
 <script>
+@theme-script@
 const custom=document.querySelector('#custom'),nav=document.querySelector('nav');
 function toggle(open){nav.hidden=!open;custom.setAttribute('aria-expanded',String(open))}
 custom.onclick=e=>{e.preventDefault();toggle(nav.hidden)};
 document.addEventListener('click',e=>{if(!custom.contains(e.target))toggle(false)});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')toggle(false)});
-const clock=document.querySelector('time'),date=document.querySelector('#date');
-const calendar=new Intl.DateTimeFormat(undefined,{weekday:'long',day:'numeric',month:'long'});
-let timer;
+@home-script@
+let timer,model,delay,index=-1,waiting=false;
 function tick(){
   clearTimeout(timer);
-  const now=new Date();
-  clock.textContent=String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
-  const label=calendar.format(now);
-  if(date.textContent!==label)date.textContent=label;
-  if(!document.hidden)timer=setTimeout(tick,60000-now.getSeconds()*1000-now.getMilliseconds());
+  if(!model || document.hidden)return;
+  displayTime(document.body,model.home);
+  if(model.home.clock||model.home.date)timer=setTimeout(tick,60000-Date.now()%60000);
 }
-document.addEventListener('visibilitychange',()=>document.hidden?clearTimeout(timer):tick());
-tick();
-const host=window.chrome.webview,field=document.querySelector('input');
-document.querySelector('form').onsubmit=e=>{e.preventDefault();host.postMessage('search:'+field.value)};
-field.oninput=()=>field.setCustomValidity('');
+document.addEventListener('visibilitychange',tick);
+const host=window.chrome.webview,field=document.querySelector('input'),list=document.querySelector('#results');
+function hide(){
+  clearTimeout(delay);waiting=false;index=-1;list.hidden=true;
+  field.setAttribute('aria-expanded','false');field.removeAttribute('aria-activedescendant');
+}
+function suggest(){
+  hide();
+  if(!model?.suggestions)return;
+  delay=setTimeout(()=>{waiting=true;host.postMessage('suggest:'+field.value)},200);
+}
+function submit(value){hide();field.setCustomValidity('');field.value=value;host.postMessage('search:'+value)}
+document.querySelector('form').onsubmit=e=>{e.preventDefault();submit(list.children[index]?.textContent??field.value)};
+field.oninput=()=>{field.setCustomValidity('');suggest()};
+field.onfocus=suggest;
+field.onblur=hide;
+field.onkeydown=e=>{
+  if(e.key==='Escape'){hide();return}
+  if(list.hidden)return;
+  if(e.key==='Enter'&&index>=0&&!e.isComposing){
+    e.preventDefault();submit(list.children[index].textContent);return;
+  }
+  if(e.key==='Delete'&&e.shiftKey&&index>=0){
+    e.preventDefault();host.postMessage('forget:'+list.children[index].textContent);hide();return;
+  }
+  if(!['ArrowDown','ArrowUp'].includes(e.key))return;
+  e.preventDefault();
+  const n=list.children.length;
+  index=e.key==='ArrowDown'?(index+1)%n:(index<=0?n-1:index-1);
+  [...list.children].forEach((b,i)=>b.setAttribute('aria-selected',String(index===i)));
+  field.setAttribute('aria-activedescendant',list.children[index].id);
+  list.children[index].scrollIntoView({block:'nearest'});
+};
 host.addEventListener('message',({data})=>{
-  if(data==='light'||data==='dark')document.documentElement.dataset.theme=data;
+  if(data.home){model=data;hide();displayHome(document.body,model.home,model.image);tick();return}
+  if(data.choices){
+    if(!waiting||field.value!==data.query||document.activeElement!==field)return;
+    hide();
+    list.replaceChildren(...data.choices.map((value,i)=>{
+      const b=document.createElement('button');b.type='button';b.textContent=value;b.id='choice'+i;b.setAttribute('role','option');
+      b.onmousedown=e=>e.preventDefault();b.onclick=()=>submit(value);return b;
+    }));
+    list.hidden=!list.childElementCount;
+    field.setAttribute('aria-expanded',String(!list.hidden));return;
+  }
+  if(data==='forgot'){suggest();return}
+  applyTheme(data);
   if(data==='invalid'){field.setCustomValidity('Введите запрос или адрес HTTP(S).');field.reportValidity()}
 });
 window.addEventListener('pageshow',()=>host.postMessage('ready'));

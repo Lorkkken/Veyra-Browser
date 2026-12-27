@@ -26,17 +26,17 @@ pub fn writer_window(hwnd: HWND) {
     OWNER.set(hwnd.0 as usize)
 }
 
-fn save(path: &Path, prefs: &Preferences) -> io::Result<()> {
+fn save(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
     let mut file = fs::File::create(&temp)?;
-    file.write_all(&serde_json::to_vec(prefs)?)?;
+    file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
     fs::rename(temp, path)
 }
 
 // One lazy writer owns the file. Bursts collapse to the most recent full snapshot.
-pub(super) fn submit(path: &Path, prefs: Arc<Preferences>) -> Result<()> {
+pub(super) fn submit(path: &Path, prefs: Arc<Preferences>, previous: Arc<String>) -> Result<()> {
     WRITER.with_borrow_mut(|slot| {
         if slot.is_none() {
             let (tx, rx) = mpsc::channel::<Arc<Preferences>>();
@@ -46,9 +46,22 @@ pub(super) fn submit(path: &Path, prefs: Arc<Preferences>) -> Result<()> {
                 .name("preferences".into())
                 .spawn(move || {
                     let mut last = Ok(());
+                    let mut image = previous;
+                    let background = path.with_file_name("VeyraBackground.txt");
                     while let Ok(next) = rx.recv() {
                         let latest = rx.try_iter().last().unwrap_or(next);
-                        last = save(&path, &latest);
+                        last = (|| -> io::Result<()> {
+                            if !latest.image.is_empty() && !Arc::ptr_eq(&latest.image, &image) {
+                                save(&background, latest.image.as_bytes())?;
+                                image = latest.image.clone();
+                            }
+                            save(&path, &serde_json::to_vec(&*latest)?)?;
+                            if latest.image.is_empty() && !image.is_empty() {
+                                fs::remove_file(&background)?;
+                                image = latest.image.clone();
+                            }
+                            Ok(())
+                        })();
                         if last.is_err() && owner != 0 {
                             // Only post a status signal. No COM objects cross threads.
                             unsafe {

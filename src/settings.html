@@ -1,44 +1,154 @@
 <!doctype html>
-<html lang="en" data-theme="@theme@">
+<html lang="ru" data-theme="@theme@">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="/veyra-32.png" type="image/png">
 <title>Настройки</title>
 <style>
 @colors@
-:root { color-scheme:light; font:14px/1.5 "Segoe UI Variable","Segoe UI",system-ui,sans-serif; --gap:8px }
-:root[data-theme=dark] { color-scheme:dark }
-* { box-sizing:border-box }
-body { margin:auto; max-width:860px; padding:clamp(16px,5vw,48px); color:var(--text); background:var(--background) }
-nav,.row,form { display:flex; flex-wrap:wrap; gap:var(--gap); align-items:center }
-article { background:var(--surface); padding:20px; border-radius:var(--card); margin-bottom:var(--gap) }
-h1 { font-size:2rem; font-weight:650; letter-spacing:-.025em }
-h2 { font-size:1.1rem; margin:0 0 12px }
-p,small,span,a { overflow-wrap:anywhere }
-a,output { color:var(--primary) }
-button,nav a,select,input { font:inherit; color:inherit; background:var(--container); border:0; border-radius:var(--input); padding:9px 16px; max-width:100% }
-button,nav a { cursor:pointer; font-weight:600; border-radius:var(--button); text-decoration:none }
-button:hover,nav a:hover { background:var(--hover) }
-.primary,[aria-current] { color:var(--on-primary); background:var(--primary) }
-.primary:hover,[aria-current]:hover { background:var(--primary-hover) }
-:focus-visible { outline:2px solid var(--primary); outline-offset:2px }
-.row { justify-content:space-between; margin-block:8px }
-.grow,input[type=url] { flex:1 1 240px; min-width:0 }
-small { display:block; color:var(--secondary) }
-input { accent-color:var(--primary) }
-output { display:block; margin-bottom:12px }
-dialog { width:min(360px,90vw); padding:24px; border:0; border-radius:var(--dialog); color:var(--text); background:var(--surface) }
-dialog::backdrop { background:rgb(0 0 0 / 38%) }
-dialog h2 { font-size:20px }
-.primary:active { background:var(--primary-pressed) }
-dialog form { justify-content:flex-end }
-#about dl { display:grid; grid-template-columns:max-content 1fr; gap:8px 24px }
-#about dd { margin:0; overflow-wrap:anywhere }
-#about dt { color:var(--secondary) }
-#about h2 { font-size:20px; margin:0 }
+@home-css@
+@settings-css@
+@controls-css@
 </style>
-<nav><img src="/veyra-32.png" width="32" height="32" alt="Veyra"><a href="/">Настройки</a><a href="/bookmarks">Закладки</a><a href="/extensions">Дополнения</a><a href="/about">О браузере</a></nav>
-<h1></h1>
+<body>
+@icons@
+<div id="settings" class="shell" hidden>
+<aside>
+  <div class="brand"><img src="/veyra-32.png" width="24" height="24" alt="">Настройки</div>
+  <nav aria-label="Разделы настроек">
+    <button aria-controls="basic"><svg aria-hidden="true"><use href="#lucide-sliders-horizontal"/></svg>Основные</button>
+    <button aria-controls="appearance"><svg aria-hidden="true"><use href="#lucide-palette"/></svg>Внешний вид</button>
+    <button aria-controls="home"><svg aria-hidden="true"><use href="#lucide-house"/></svg>Главная</button>
+    <button aria-controls="search"><svg aria-hidden="true"><use href="#lucide-search"/></svg>Поиск</button>
+    <button aria-controls="translate"><svg aria-hidden="true"><use href="#lucide-languages"/></svg>Перевод</button>
+    <button aria-controls="data"><svg aria-hidden="true"><use href="#lucide-database"/></svg>Данные</button>
+    <button aria-controls="downloads"><svg aria-hidden="true"><use href="#lucide-download"/></svg>Загрузки</button>
+    <button aria-controls="advanced"><svg aria-hidden="true"><use href="#lucide-settings"/></svg>Дополнительные настройки</button>
+  </nav>
+</aside>
+<main>
+<h1 id="heading" aria-live="polite"></h1>
+<section class="panel" id="basic" hidden>
+<article><h2>При запуске</h2>
+<select id="startup" aria-label="При запуске"><option value="new">Новая вкладка</option><option value="restore">Восстановить предыдущую сессию</option></select>
+<p>При восстановлении адреса сохраняются локально без параметров запроса и фрагментов. Фоновые вкладки загружаются при выборе.</p></article>
+<article id="updates">
+  <h2>Обновления Veyra Browser</h2>
+  <div class="row">Текущая версия<strong id="update-current"></strong></div>
+  <label class="row">Канал обновлений<select id="update-channel">
+    <option value="Stable">Стабильные версии (Stable)</option>
+    <option value="Beta">Бета-версии (Beta / Pre-release)</option>
+  </select></label>
+  <label class="row">Автоматическая проверка<input id="update-auto" type="checkbox"></label>
+  <p>Проверять GitHub Releases не чаще одного раза в 24 часа. Скачивание и установка требуют вашего согласия.</p>
+  <div class="row">Последняя доступная версия<strong id="update-version">—</strong></div>
+  <div class="row"><span id="update-status" role="status"></span><button id="update-check">Проверить обновления</button></div>
+  <div id="update-offer" hidden>
+    <h3>Что нового</h3><p id="update-notes" dir="auto"></p>
+    <div class="links"><button class="primary" id="update-install">Скачать и установить</button>
+    <button id="update-later">Позже</button><button id="update-skip">Пропустить эту версию</button></div>
+  </div>
+  <details id="update-log" hidden><summary>Диагностика</summary><p></p></details>
+</article>
+<article>
+  <h2>Браузер</h2>
+  <div class="links">
+    <a class="item" href="/bookmarks"><svg aria-hidden="true"><use href="#lucide-bookmark"/></svg>Закладки</a>
+    <a class="item" href="/extensions"><svg aria-hidden="true"><use href="#lucide-blocks"/></svg>Дополнения</a>
+    <a class="item" href="/about"><svg aria-hidden="true"><use href="#lucide-info"/></svg>О браузере</a>
+  </div>
+</article>
+</section>
+<section class="panel" id="appearance" hidden>
+<article>
+  <h2 id="theme-title">Тема браузера</h2>
+  <p>Тема применяется сразу и сохраняется на этом устройстве.</p>
+  <div class="choices" id="mode" role="radiogroup" aria-labelledby="theme-title">
+    <label class="choice"><span class="preview Light" aria-hidden="true"></span><svg aria-hidden="true"><use href="#lucide-sun"/></svg>Светлая<input type="radio" name="mode" value="Light"></label>
+    <label class="choice"><span class="preview Dark" aria-hidden="true"></span><svg aria-hidden="true"><use href="#lucide-moon"/></svg>Тёмная<input type="radio" name="mode" value="Dark"></label>
+    <label class="choice"><span class="preview Veyra" aria-hidden="true"></span><svg aria-hidden="true"><use href="#lucide-palette"/></svg>Veyra<input type="radio" name="mode" value="Veyra"></label>
+    <label class="choice"><span id="system-preview" class="preview" aria-hidden="true"></span><svg aria-hidden="true"><use href="#lucide-monitor"/></svg>Системная<input type="radio" name="mode" value="System"></label>
+  </div>
+</article>
+</section>
+<section class="panel" id="home" hidden>
+<article>
+<h2>Предпросмотр</h2>
+<div id="preview" class="home-view"><div class="home-center"><strong>Veyra Browser</strong><time></time><div class="date"></div><div class="query">Поиск или адрес</div><div class="links-home"></div></div></div>
+<div class="row"><div class="links"><button id="save-home" class="primary">Сохранить</button><span id="home-save-state" role="status">Автосохранение</span></div><button id="reset-home">Сбросить настройки главной</button></div>
+</article>
+<article><h2>Часы и дата</h2>
+<label class="row">Показывать часы<input id="clock" type="checkbox"></label>
+<div class="row"><label for="size">Размер часов</label><input id="size" type="range" min="24" max="96" data-unit="px"></div>
+<label class="row">Цвет часов<input id="color" type="color"></label>
+<label class="row">12-часовой формат<input id="twelve" type="checkbox"></label>
+<label class="row">Показывать дату<input id="date" type="checkbox"></label>
+<label class="row">Формат даты<select id="format"><option value="long">День недели и месяц</option><option value="short">ДД.ММ.ГГГГ</option><option value="iso">ГГГГ-ММ-ДД</option></select></label>
+<label class="row">Поисковая строка<input id="show-search" type="checkbox"></label>
+</article>
+<article><h2>Фон</h2>
+<label class="row">Однотонный фон<input id="background" type="color"></label>
+<div class="row"><span id="picture-name">PNG, JPEG или WebP</span><button id="choose-picture">Выбрать изображение</button><input id="picture" type="file" accept="image/png,image/jpeg,image/webp" hidden></div>
+<div class="row"><label for="dim">Затемнение</label><input id="dim" type="range" min="0" max="80" data-unit="%"></div>
+<button id="plain">Убрать изображение</button>
+</article>
+<article><h2>Быстрые ссылки</h2><div id="shortcuts"></div>
+<form id="add-link"><input required id="link-title" placeholder="Название" maxlength="64"><input required type="url" id="link-url" placeholder="https://example.org/" maxlength="1024"><button>Добавить</button></form></article>
+</section>
+<section class="panel" id="search" hidden>
+<article>
+  <h2>Поисковая система</h2>
+  <label class="row">По умолчанию<select id="provider"><option>Google</option><option>Bing</option><option>DuckDuckGo</option><option value="Yandex">Яндекс</option><option>Brave</option><option value="Custom">Свой поисковик</option></select></label>
+<form id="custom-search" hidden><input type="url" id="template" placeholder="https://example.org/search?q=%s" maxlength="2048" required><button>Сохранить</button></form>
+</article><article><h2>Локальные подсказки</h2>
+<label class="row">Подсказывать при вводе<input id="suggest" type="checkbox"></label>
+<p>Используются закладки, до 50 недавних запросов и 200 посещённых сайтов. Ввод не отправляется в сеть. Shift + Delete удаляет выбранную запись. Отключение очищает историю подсказок.</p>
+<button id="forget">Очистить историю подсказок</button>
+</article>
+</section>
+<section class="panel" id="translate" hidden></section>
+<section class="panel" id="data" hidden>
+<article id="importBox">
+<h2>Импорт из браузера</h2>
+<p>Выберите профиль и данные для переноса. Пароли и cookies останутся в исходном браузере.</p>
+<div class="import-options">
+<div class="source-row"><label for="sourceBrowser"><svg aria-hidden="true"><use href="#lucide-globe"/></svg>Браузер</label>
+<select id="sourceBrowser" aria-label="Браузер"><option value="Chrome">Google Chrome</option><option value="Edge">Microsoft Edge</option><option>Brave</option><option value="Firefox">Mozilla Firefox</option><option>Opera</option><option>Opera GX</option></select>
+<button id="findProfiles" title="Обновить список" aria-label="Обновить список"><svg aria-hidden="true"><use href="#lucide-rotate-cw"/></svg></button></div>
+<div class="source-row"><label for="sourceProfile"><svg aria-hidden="true"><use href="#lucide-folder"/></svg>Профиль</label><select aria-label="Профиль" id="sourceProfile"></select></div>
+<details><summary>Дополнительные параметры</summary><button id="browseProfile">Выбрать папку профиля</button><p>До 20 000 закладок и 50 000 последних посещений. Путь к вложенной папке сохраняется в названии группы. История используется для подсказок, когда они включены.</p></details>
+<div id="categories">
+<label class="category"><svg aria-hidden="true"><use href="#lucide-bookmark"/></svg><span>Закладки</span><small id="hint-marks"></small><input type="checkbox" data-category="marks" disabled></label>
+<label class="category"><svg aria-hidden="true"><use href="#lucide-history"/></svg><span>История посещений</span><small id="hint-visits"></small><input type="checkbox" data-category="visits" disabled></label>
+<label class="category"><svg aria-hidden="true"><use href="#lucide-search"/></svg><span>Поисковая система</span><small id="hint-search"></small><input type="checkbox" data-category="search" disabled></label>
+<label class="category"><svg aria-hidden="true"><use href="#lucide-panel-top"/></svg><span>Панель закладок</span><small id="hint-bar"></small><input type="checkbox" data-category="bar" disabled></label>
+<label class="category"><svg aria-hidden="true"><use href="#lucide-library"/></svg><span>Открытые вкладки</span><small id="hint-tabs"></small><input type="checkbox" data-category="tabs" disabled></label>
+</div>
+<p id="tabNotice" hidden>После импорта откроется до 20 вкладок с подключением к сайтам.</p>
+<progress id="importProgress" aria-label="Ход импорта" hidden></progress>
+<p id="importResult" role="status"></p>
+<div class="links"><button class="primary" id="applyImport" disabled>Импортировать</button><button id="cancelImport" hidden>Отмена</button></div>
+</div>
+</article>
+<article>
+  <h2>Конфиденциальность</h2>
+  <div class="links"><a class="item" href="/visits"><svg aria-hidden="true"><use href="#lucide-history"/></svg>История посещений</a>
+  <a class="item" href="/privacy"><svg aria-hidden="true"><use href="#lucide-shield-check"/></svg>Очистка данных и разрешения сайтов</a></div>
+</article>
+</section>
+<section class="panel" id="downloads" hidden>
+<article>
+  <h2>Папка загрузок</h2>
+  <p>Диалог сохранения откроется в этой папке, если она доступна.</p>
+  <div class="row"><span id="folder" class="grow"></span><button id="choose"><svg aria-hidden="true"><use href="#lucide-folder"/></svg>Выбрать папку</button><button id="reset">Сбросить</button></div>
+</article>
+</section>
+<section class="panel" id="advanced" hidden><article><h2>Браузер по умолчанию</h2><p>Регистрация выполняется установщиком Veyra.</p><p id="defaultStatus"></p><button id="sysDefault">Открыть выбор приложений Windows</button><button id="sysRefresh">Обновить статус</button></article></section>
+<template id="pending"><article class="pending"><svg aria-hidden="true"><use href="#lucide-circle-help"/></svg>Функция будет реализована на следующем этапе</article></template>
+</main>
+</div>
+<main id="other" class="secondary" hidden>
+<h1><a class="item" href="/" aria-label="К настройкам"><svg aria-hidden="true"><use href="#lucide-arrow-left"/></svg></a><span id="title"></span></h1>
 <output id="status" role="status"></output>
 <section id="about" lang="ru" hidden>
 <article>
@@ -58,35 +168,36 @@ dialog form { justify-content:flex-end }
 <p>Автор не указал лицензию на распространение Veyra Browser. Условия лицензий сторонних компонентов приведены в файлах THIRD_PARTY_NOTICES.txt и RUST-LIBRARY.html в папке установки.</p>
 </article>
 </section>
-<section id="general" hidden>
+<section id="visits" hidden><article>
+<h2>Импортированные посещения</h2>
+<p>Здесь показана локальная история, перенесённая из других браузеров.</p>
+<div id="visitList"></div>
+<div class="links"><button id="newer">Назад</button><span id="visitCount"></span><button id="older">Далее</button></div>
+</article></section>
+<section id="privacy" hidden>
 <article>
-<h2>Appearance and search</h2>
-<label class="row">Theme<select id="mode"><option>System</option><option>Light</option><option>Dark</option></select></label>
-<label class="row">Search engine<select id="provider"><option>Google</option><option>Bing</option><option>DuckDuckGo</option></select></label>
-</article>
-<article>
-<h2>Downloads</h2>
-<p>Save As will start in this folder when available.</p>
-<div class="row"><span id="folder" class="grow"></span><button id="choose">Choose folder</button><button id="reset">Reset</button></div>
-</article>
-<article>
-<h2>Clear browsing data</h2>
-<p>All time, across this WebView2 profile. Clearing site data can sign you out.</p>
+<h2>Очистка данных</h2>
+<p>Для текущего профиля. Старые записи Veyra без даты удаляются только за всё время. При удалении данных сайтов может потребоваться повторный вход.</p>
 <form id="clear">
-<label><input id="cache" type="checkbox" checked>Disk cache</label>
-<label><input id="site" type="checkbox">Cookies and site data</label>
-<label><input id="history" type="checkbox">Browsing history</label>
-<button>Clear selected</button>
+<select id="period" aria-label="Период"><option value="1">Последний час</option><option value="24">24 часа</option><option value="168">7 дней</option><option value="672">4 недели</option><option value="0">Всё время</option></select>
+<label><input id="cookies" type="checkbox">Cookies</label>
+<label><input id="searchData" type="checkbox">История поиска Veyra</label>
+<label><input id="downloadData" type="checkbox">История загрузок без удаления файлов</label>
+<label><input id="permissionData" type="checkbox" disabled>Разрешения сайтов (только за всё время)</label>
+<label><input id="cache" type="checkbox" checked>Кеш</label>
+<label><input id="site" type="checkbox">Local Storage и данные сайтов</label>
+<label><input id="history" type="checkbox">История посещений</label>
+<button><svg aria-hidden="true"><use href="#lucide-trash-2"/></svg>Очистить выбранное</button>
 </form>
 </article>
 <article>
-<h2>Site permissions</h2>
-<p>Enter the site origin, including its scheme and any custom port. Reload the site after changes.</p>
+<h2>Разрешения сайтов</h2>
+<p>Укажите адрес сайта с протоколом и портом, если он нестандартный. После изменения обновите страницу сайта.</p>
 <form id="rule">
-<input type="url" required id="origin" placeholder="https://example.org" aria-label="Site origin">
-<select id="kind" aria-label="Permission"><option>Camera</option><option>Microphone</option><option>Location</option><option>Notifications</option></select>
-<select id="state" aria-label="Decision"><option>Block</option><option>Allow</option><option>Default</option></select>
-<button class="primary">Apply</button>
+<input type="url" required id="origin" placeholder="https://example.org" aria-label="Адрес сайта">
+<select id="kind" aria-label="Разрешение"><option value="Camera">Камера</option><option value="Microphone">Микрофон</option><option value="Location">Геопозиция</option><option value="Notifications">Уведомления</option></select>
+<select id="state" aria-label="Решение"><option value="Block">Запретить</option><option value="Allow">Разрешить</option><option value="Default">По умолчанию</option></select>
+<button class="primary">Применить</button>
 </form>
 <div id="rules"></div>
 </article>
@@ -99,7 +210,7 @@ dialog form { justify-content:flex-end }
 <h2 id="editor">Новая закладка</h2>
 <form id="edit">
 <input id="name" maxlength="512" placeholder="Название" aria-label="Название закладки">
-<input id="url" type="url" required placeholder="https://example.org/" aria-label="Bookmark URL">
+<input id="url" type="url" required placeholder="https://example.org/" aria-label="Адрес закладки">
 <select id="group" aria-label="Папка"></select>
 <button class="primary">Сохранить</button><button type="reset">Отмена</button>
 </form>
@@ -108,12 +219,13 @@ dialog form { justify-content:flex-end }
 </section>
 <section id="extensions" hidden>
 <article>
-<h2>Unpacked extensions</h2>
-<p>Choose a trusted folder containing manifest.json. Keep it in place. WebView2 supports a subset of extension APIs.</p>
-<button class="primary" id="install">Load unpacked</button>
+<h2>Распакованные дополнения</h2>
+<p>Выберите доверенную папку с manifest.json и оставьте её на месте. WebView2 поддерживает часть функций дополнений.</p>
+<button class="primary" id="install">Загрузить из папки</button>
 </article>
 <div id="installed"></div>
 </section>
+</main>
 <dialog id="remove" aria-labelledby="question">
 <h2 id="question">Удалить закладку?</h2>
 <p id="target"></p>
@@ -122,10 +234,54 @@ dialog form { justify-content:flex-end }
 <script>
 'use strict';
 const el=id=>document.getElementById(id);
-const current=Array.from(document.links).find(a=>a.pathname===location.pathname);
-current.setAttribute('aria-current','page');
-document.title=document.querySelector('h1').textContent=current.textContent;
-el(location.pathname.slice(1)||'general').hidden=false;
+@theme-script@
+@controls-script@
+const general=location.pathname==='/';
+if(general) {
+  const system=matchMedia('(prefers-color-scheme: dark)');
+  function previewSystem() {
+    el('system-preview').className='preview '+(system.matches?'Dark':'Light');
+  }
+  system.addEventListener('change',previewSystem);
+  previewSystem();
+  el('heading').after(el('status'));
+  el('settings').hidden=false;
+  const nav=document.querySelector('nav');
+  const buttons=[...nav.querySelectorAll('button')];
+  function select(button) {
+    for(const entry of buttons) {
+      if(entry===button) entry.setAttribute('aria-current','page');
+      else entry.removeAttribute('aria-current');
+      el(entry.getAttribute('aria-controls')).hidden=entry!==button;
+    }
+    el('heading').textContent=button.textContent;
+    el('status').textContent='';
+    if(button.getAttribute('aria-controls')==='home')preview();
+    if(button.getAttribute('aria-controls')==='data')scanProfiles();
+    window.scrollTo(0,0);
+
+  }
+  for(const button of buttons) {
+    const panel=el(button.getAttribute('aria-controls'));
+    if(!panel.childElementCount) panel.append(el('pending').content.cloneNode(true));
+    button.onclick=()=>select(button);
+  }
+  nav.onkeydown=event=>{
+    const i=buttons.indexOf(event.target);
+    const next={ArrowDown:(i+1)%buttons.length,ArrowUp:(i+buttons.length-1)%buttons.length,
+                Home:0,End:buttons.length-1}[event.key];
+    if(!Number.isInteger(next))return;
+    event.preventDefault();
+    buttons[next].focus();
+    select(buttons[next]);
+  };
+  select(buttons[0]);
+} else {
+  const page=location.pathname.slice(1);
+  const title={visits:'История посещений',privacy:'Конфиденциальность',about:'О браузере',bookmarks:'Закладки',extensions:'Дополнения'}[page];
+  document.title=el('title').textContent=title;
+  el('other').hidden=el(page).hidden=false;
+}
 const bridge=window.chrome.webview;
 function send(action,fields={}){
   if(action!=='Ready') el('status').textContent='';
@@ -143,21 +299,48 @@ function list(id,items,render,empty){
   el(id).replaceChildren(...(items.length?items.map(render):[node('p',empty)]));
 }
 el('mode').onchange=e=>send('Theme',{mode:e.target.value});
-el('provider').onchange=e=>send('Provider',{search:e.target.value});
+@home-script@
+@customize-script@
+function updateCommand(command){send('Update',{command})}
+el('update-channel').onchange=e=>updateCommand({Channel:e.target.value});
+el('update-auto').onchange=e=>updateCommand({Automatic:e.target.checked});
+for(const command of ['Check','Install','Later','Skip']){
+  el('update-'+command.toLowerCase()).onclick=()=>updateCommand(command);
+}
+function showUpdates(u){
+  el('update-current').textContent=u.current||'Не определена';
+  el('update-channel').value=u.channel;
+  el('update-auto').checked=u.automatic;
+  el('update-version').textContent=u.version||'—';
+  el('update-status').textContent=u.status;
+  el('update-offer').hidden=!u.version;
+  el('update-notes').textContent=u.notes||'Описание релиза отсутствует.';
+  el('update-log').hidden=!u.diagnostics.length;
+  el('update-log').querySelector('p').textContent=u.diagnostics.join('\n');
+  for(const control of el('updates').querySelectorAll('button,input,select')){
+    control.disabled=u.busy||(!u.current&&control.tagName==='BUTTON');
+  }
+}
+@import-script@
+el('sysDefault').onclick=()=>send('DefaultBrowser',{open:true});
+el('sysRefresh').onclick=()=>send('DefaultBrowser',{open:false});
+document.querySelector('[aria-controls="advanced"]').addEventListener('click',()=>el('sysRefresh').click());
 el('choose').onclick=()=>send('Folder');
 el('reset').onclick=()=>send('Reset');
 el('install').onclick=()=>send('Install');
+el('period').onchange=()=>{el('permissionData').disabled=el('period').value!=='0';el('permissionData').checked=false};
 submit('clear',()=>{
   const cache=el('cache').checked,site=el('site').checked,history=el('history').checked;
-  if(cache||site||history) send('Clear',{cache,site,history});
-  else el('status').textContent='Select data to clear.';
+  const options={cache,site,history,cookies:el('cookies').checked,downloads:el('downloadData').checked,search:el('searchData').checked,permissions:el('permissionData').checked};
+  if(Object.values(options).some(Boolean))send('Clear',{options:{...options,hours:Number(el('period').value)}});
+  else el('status').textContent='Выберите данные для очистки.';
 });
 submit('rule',()=>send('Permission',{origin:el('origin').value,kind:el('kind').value,state:el('state').value}));
 let old=null,pending=null,items=[];
 el('toggleBar').onclick=()=>send('Bar');
 submit('newGroup',()=>send('Group',{name:el('groupName').value}));
 function editItem({title,url,group}){
-  old=url;pending=null;el('name').value=title;el('url').value=url;el('group').value=group;
+  old=url;pending=null;el('name').value=title;el('url').value=url;el('group').value=group;VeyraControls.sync();
   el('editor').textContent='Изменить закладку';el('name').focus();
 }
 el('edit').onreset=()=>{old=pending=null;el('editor').textContent='Новая закладка'};
@@ -188,29 +371,38 @@ function bookmark(item,index){
   return card;
 }
 function extension({id,name,enabled}){
-  return row(node('strong',name),id,button(enabled?'Disable':'Enable',()=>send('Extension',{id,enabled:!enabled})),
-    button('Remove',()=>send('Extension',{id})));
+  return row(node('strong',name),id,button(enabled?'Отключить':'Включить',()=>send('Extension',{id,enabled:!enabled})),
+    button('Удалить',()=>send('Extension',{id})));
 }
 function permission({origin,kind,state}){
-  return row(node('strong',origin),kind+' · '+state,button('Reset',()=>send('Permission',{origin,kind,state:'Default'})));
+  return row(node('strong',origin),kind+' · '+state,button('Сбросить',()=>send('Permission',{origin,kind,state:'Default'})));
 }
 bridge.addEventListener('message',({data})=>{
   if(typeof data.edit==='string'){
     const item=items.find(b=>b.url===data.edit);
     if(item)editItem(item);else if(!data.edit)el('groupName').focus();
   }
+  if(typeof data.image==='string') {savedImage=data.image;preview()}
   if(data.error) el('status').textContent=data.error;
-  if(data.done){el('status').textContent='Operation completed.';send('Ready')}
-  if(data.permissions) list('rules',data.permissions,permission,'No saved exceptions for these permissions.');
-  if(data.extensions) list('installed',data.extensions,extension,'No user extensions installed.');
+  if(data.done){el('status').textContent='Готово.';send('Ready')}
+  if(data.permissions) list('rules',data.permissions,permission,'Исключений для этих разрешений нет.');
+  if(data.extensions) list('installed',data.extensions,extension,'Пользовательские дополнения не установлены.');
+  if(data.visitPage)showVisits(data.visitPage);
+  if(data.prefs?.visitPage)showVisits(data.prefs.visitPage);
+  if(data.importState)showImport(data.importState);
+  if(data.defaultStatus)el('defaultStatus').textContent=data.defaultStatus;
+  if(data.updates) showUpdates(data.updates);
   if(data.prefs){
-    document.documentElement.dataset.theme=data.theme;
+    applyTheme(data.theme);
     const {mode,search,folder,bookmarks}=data.prefs;
     if(!el('about').hidden){
       for(const field of ['version','author','description','engine'])el(field).textContent=data.prefs[field]||'Недоступно';
     }
-    if(!el('general').hidden){
-      el('mode').value=mode;el('provider').value=search;el('folder').textContent=folder||'System default';
+    if(general){
+      for(const radio of el('mode').querySelectorAll('input'))radio.checked=radio.value===mode;
+      syncSettings(data.prefs);
+      showUpdates(data.prefs.updates);
+      el('folder').textContent=folder||'Системная папка';
     }
     if(!el('bookmarks').hidden){
       items=bookmarks;
@@ -226,6 +418,9 @@ bridge.addEventListener('message',({data})=>{
     }
   }
 });
-send('Ready');
+VeyraControls.mount();
+bridge.addEventListener('message',({data})=>{if(data.prefs||data.resetHome||data.updates||data.importState)VeyraControls.sync()});
+window.addEventListener('pageshow',()=>send('Ready'));
 </script>
+</body>
 </html>
