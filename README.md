@@ -1,4 +1,4 @@
-# Veyra Browser 0.1.0-beta
+# Veyra Browser 0.1.5-beta
 
 Lightweight and privacy-focused web browser built with Rust and Material Design 3.
 
