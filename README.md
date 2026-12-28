@@ -1,56 +1,106 @@
-# Veyra Browser v.0.1.5-stable
+# Veyra Browser
 
-Lightweight and privacy-focused web browser built with Rust and Material Design 3.
+**A lightweight, modern and privacy-focused browser for Windows.**
 
-**Application** Veyra · **Channel** Stable · **Author and publisher** Lorkken  
-**Platform** Windows 10/11 x64 (x86_64) · Copyright © 2026 Lorkken
+![Version](https://img.shields.io/badge/version-0.1.5--stable-8B5CF6)
+![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D4)
+![Rust](https://img.shields.io/badge/built%20with-Rust-orange)
+![Status](https://img.shields.io/badge/status-stable-success)
 
-## Install and run
+## About
 
-1. Compare the SHA-256 of `Veyra-v.0.1.5-stable-Setup.exe` with `SHA256SUMS.txt` using `Get-FileHash .\Veyra-v.0.1.5-stable-Setup.exe -Algorithm SHA256`. Both release executables are unsigned.
-2. Run **Veyra-v.0.1.5-stable-Setup.exe** as the current user. Select English or Russian and choose the installation directory. The default is `%LOCALAPPDATA%\Programs\Veyra Browser`.
-3. Install the [Microsoft Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download-section) if missing, then rerun Setup. Setup only offers to open Microsoft's page with your consent.
-4. Launch **Veyra Browser** from Start or the optional desktop shortcut. Settings → О браузере shows the application and runtime versions.
+Veyra is a modern web browser built primarily with Rust and powered by the Chromium-based WebView2 engine. It combines a minimalist interface inspired by Firefox with Material You 3 design principles.
 
-You can also run `Veyra-v.0.1.5-stable.exe` directly with the Runtime installed. Keep the third-party notices with it. Run `.\Veyra-v.0.1.5-stable.exe https://example.org/` to open an initial URL.
+The project's main goals are performance, privacy, simplicity and comfortable everyday browsing.
 
-Close Veyra before upgrading. Run the new installer over the same installation. Uninstall through Windows Settings → Apps. The installer leaves the browser profile and default-browser choice alone. New profiles use `%LOCALAPPDATA%\Veyra Browser\WebView2`. When this folder is absent, existing `Veyra Browser Alpha\WebView2` profiles are reused in place. Avoid simultaneous instances sharing one profile.
+## Features
 
-## Browser features and limits
+- Modern Material You 3 interface
+- Lightweight Rust-based architecture
+- Chromium-based rendering engine
+- No Veyra-specific telemetry
+- Customizable home page
+- Multiple search engines
+- Address bar suggestions
+- Bookmark management and folders
+- Integrated download manager
+- Automatic session restoration
+- Default browser detection
+- Automatic update checks
+- Customizable browser settings
 
-Native Win32 tabs and navigation, light, dark, Veyra and system themes, optional session recovery, a customizable new tab page and local search suggestions, bookmark folders, downloads, site permissions and supported unpacked extensions. Private windows and the task manager remain unavailable. Ctrl+H lists imported visits only. Bookmark folder nesting is unavailable.
+## Installation
 
-Opening Settings → Данные automatically discovers local profiles and previews available categories. Select a profile, check categories and click Импортировать. Use Дополнительные параметры to choose a nonstandard folder. If the source database is locked, close that browser and refresh the list. Supported sources include Chrome, Edge, Brave, compatible Opera and Opera GX layouts and Firefox. Folder paths are displayed as flat groups. The preview covers up to 20,000 bookmarks and the latest 50,000 visits. Search provider detection uses known Chromium templates only. Toolbar visibility requires an explicit preference. Tab import supports up to 20 HTTP(S) addresses from legacy Firefox sessionstore.js JSON. Opening them contacts those sites.
+Download the latest stable version from the **Releases** section.
 
-Downloads always ask for a destination and support filename and status filters. The installer registers HTTP, HTTPS, HTM and HTML for the current user. Choose Veyra in Windows Default apps from Advanced settings.
+- `Veyra.exe` — standalone executable.
+- `Veyra_Setup.exe` — installer with a customizable installation directory.
 
-General settings include GitHub Releases checks. New profiles use Stable. Existing channel preferences are retained. Beta also includes stable releases. Stable excludes previews. A versioned standalone EXE can be saved without launching it. Automatic checks run daily with retry after failures. The toolbar indicator and automatic checks have separate switches. You can check manually, defer for a day or skip a version. Downloads require a click and installation requires separate confirmation. Save work before closing. A one-time session restore uses the usual URL privacy filters and cannot restore unsaved forms or running transfers.
+## System requirements
 
-Advanced settings control the startup check for HTTP and HTTPS defaults. The prompt opens Windows Default apps. Choosing “Не сейчас” dismisses it for this run, and “Больше не показывать” disables the check.
+- Windows 10 or Windows 11 (64-bit)
+- Microsoft Edge WebView2 Runtime
 
-Enable session restoration under Settings → Основные. Главная previews changes immediately and saves automatically after 250 ms of inactivity. Enter or leaving the numeric field commits clock size or dimming. Under Поиск, choose a provider or enter an HTTPS template containing one `%s` after the host. Local suggestions are opt-in. Use the arrow keys to select, Enter to open, Escape to dismiss and Shift+Delete to remove a recent suggestion. Clear imported visits from the privacy page.
+## Privacy
 
-## Controls
+Veyra is designed with privacy in mind. The browser does not include its own advertising or telemetry systems. External websites and the WebView2 runtime are subject to their respective privacy policies.
 
-| Task | Shortcut or control |
-| --- | --- |
-| New, close, reopen | Ctrl+T, Ctrl+W, Ctrl+Shift+T |
-| Switch | Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1 through Ctrl+9 |
-| Move or manage a tab | Drag or right-click it |
-| Address and search | Ctrl+L, F6 or Alt+D |
-| Back, forward, home | Alt+Left, Alt+Right, Alt+Home |
-| Reload | F5 or Ctrl+R |
-| Downloads | Toolbar arrow or Ctrl+J |
-| Save a bookmark, then edit or remove it | Star or Ctrl+D, repeat to open the menu |
-| Show or hide the bookmarks bar | Ctrl+Shift+B |
-| Organize bookmarks | Main menu → Library, or right-click the bar |
-| Open a bookmark in a new tab | Middle-click it |
-| Theme, search, folder, permissions and clearing | Main menu → Settings |
+## Development
 
-Downloads use your chosen local folder or Windows Downloads. Name conflicts receive numbered suffixes. Enable the prompt in Downloads settings to choose a new local filename each time. Resume depends on the server and runtime. Reopening a closed tab restores its URL and position only. Install only trusted unpacked extensions. WebView2 implements a subset of extension APIs.
+Veyra is an actively developed open-source project. Bug reports, suggestions and contributions are welcome.
 
-## Privacy and release notes
+---
 
-Veyra includes Microsoft Defender SmartScreen through WebView2. SmartScreen collects and sends information to Microsoft as described in the [Microsoft Privacy Statement](https://privacy.microsoft.com/privacystatement) and [Edge privacy documentation](https://learn.microsoft.com/microsoft-edge/privacy-whitepaper/). Read [Privacy](PRIVACY.md) before use.
+# Veyra Browser — Русский
 
-See [Build](BUILD.md), [measurements](PERFORMANCE.md), [security review](SECURITY.md), [changes](CHANGELOG.md) and [third-party notices](THIRD_PARTY_NOTICES.txt). No project redistribution license has been specified by the owner.
+**Лёгкий, современный браузер для Windows с акцентом на конфиденциальность.**
+
+## О проекте
+
+Veyra — современный браузер, написанный преимущественно на Rust и использующий движок WebView2 на базе Chromium. Интерфейс сочетает минимализм Firefox и принципы дизайна Material You 3.
+
+Основные цели проекта — производительность, конфиденциальность, простота и удобство повседневного использования.
+
+## Возможности
+
+- Современный интерфейс Material You 3
+- Легковесная архитектура на Rust
+- Движок на базе Chromium
+- Отсутствие собственной телеметрии Veyra
+- Настраиваемая домашняя страница
+- Поддержка нескольких поисковых систем
+- Подсказки в адресной строке
+- Управление закладками и папками
+- Встроенный менеджер загрузок
+- Автоматическое восстановление сессии
+- Проверка браузера по умолчанию
+- Автоматическая проверка обновлений
+- Настраиваемые параметры браузера
+
+## Установка
+
+Скачайте последнюю стабильную версию в разделе **Releases**.
+
+- `Veyra.exe` — исполняемый файл браузера.
+- `Veyra_Setup.exe` — установщик с возможностью выбора директории установки.
+
+## Системные требования
+
+- Windows 10 или Windows 11 (64-bit)
+- Microsoft Edge WebView2 Runtime
+
+## Конфиденциальность
+
+Veyra разрабатывается с акцентом на конфиденциальность. Браузер не содержит собственных рекламных систем и систем телеметрии. Сторонние сайты и среда WebView2 имеют собственные политики конфиденциальности.
+
+## Разработка
+
+Veyra — активно развивающийся проект с открытым исходным кодом. Сообщения об ошибках, предложения и вклад в разработку приветствуются.
+
+---
+
+**Developer / Разработчик:** Lorkken
+
+**Current version / Текущая версия:** 0.1.5-stable
+
+**Copyright © 2026 Lorkken**
