@@ -1,4 +1,4 @@
-# Veyra Browser 0.1.0-beta security notes
+# Veyra Browser v.0.1.5-stable security notes
 
 The dependency review and performance figures below refer to the earlier Alpha build. No new security audit is implied.
 
@@ -8,7 +8,7 @@ The dependency review and performance figures below refer to the earlier Alpha b
 - Top-level navigation is restricted to HTTP(S) without embedded credentials. New web windows require a user-initiated request. Address input rejects unsupported schemes. The address indicator is a navigation hint, not a certificate viewer.
 - No native host objects are exposed. Internal pages use reserved URLs, CSP, no framing and no external page assets. The message handler compares sender and current top-level URL. Mutating settings commands check the active tab and the page that owns the command. Preference payloads separate bookmarks from general settings.
 - Clearing data, changing permissions and managing unpacked extensions require native confirmation. Camera, microphone, location and notifications can be managed per origin.
-- Download paths are checked for local drive syntax, reserved names, alternate streams and existing targets. Files never open automatically. Direct opening uses an extension allowlist. Filename checks cannot guarantee file safety or rule out filesystem races.
+- Download paths are checked for local drive syntax, reserved names, alternate streams and existing targets. Automatic transfers use per-download staging directories and a same-volume move without replacement. Files never open automatically. Direct opening uses an extension allowlist. Filename checks cannot guarantee file safety or rule out filesystem races.
 - Resource review covered controller Close, download event unsubscription, deferred requests, WIC icon bounds, timers and GDI object cleanup. See [measurements](PERFORMANCE.md).
 
 ## Dependencies and limitations
@@ -19,6 +19,6 @@ This was a source review, regression test and advisory comparison. No penetratio
 
 ## GitHub updates
 
-The updater checks Cargo against the running executable's ProductVersion and compares SemVer tags by precedence. It accepts only the official Lorkkken/Veyra-Browser HTTPS release path and restricts redirects to GitHub asset hosts. Release notes render as plain text. The installer must match the declared size, version and SHA-256. A digest or SHA256SUMS.txt is required and both must agree when present. These values share the repository trust boundary. A compromised publisher account could replace both binary and checksums.
+The updater checks Cargo against the running executable's ProductVersion and compares SemVer tags by precedence. It accepts only the official Lorkkken/Veyra-Browser HTTPS release path and restricts redirects to GitHub asset hosts. Release notes render as plain text. Packages must match the declared size, version and SHA-256. Only the exact Veyra-<tag>-Setup.exe and legacy Veyra_Setup.exe filenames are eligible for the installation prompt. An exact Veyra-<tag>.exe asset can be saved with a Windows Internet zone marker. The updater never launches standalone files. A digest or SHA256SUMS.txt is required and both must agree when present. These values share the repository trust boundary. A compromised publisher account could replace both binary and checksums.
 
 Signed installers must pass Windows trust verification and match the Cargo author display name (Lorkken). This is not a certificate pin. Unsigned packages trigger a warning. A separate native confirmation defaults to No. Windows opens the verified file normally with the Internet zone marker after the session is saved and the browser window closes.

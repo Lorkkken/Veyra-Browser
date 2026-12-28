@@ -32,6 +32,13 @@ enum Action {
     Group {
         name: String,
     },
+    RenameGroup {
+        old: String,
+        name: String,
+    },
+    AskDownload {
+        enabled: bool,
+    },
     RemoveGroup {
         name: String,
     },
@@ -73,6 +80,9 @@ enum Action {
     Import {
         command: super::importer_ui::Command,
     },
+    CheckDefault {
+        enabled: bool,
+    },
     DefaultBrowser {
         open: bool,
     },
@@ -94,6 +104,7 @@ impl Action {
             Self::Ready => settings::internal(url),
             Self::Edit { .. }
             | Self::Group { .. }
+            | Self::RenameGroup { .. }
             | Self::RemoveGroup { .. }
             | Self::Reorder { .. }
             | Self::Bar => url == settings::BOOKMARKS,
@@ -214,6 +225,12 @@ fn visit_page(p: &settings::Preferences, offset: usize) -> serde_json::Value {
         .collect::<Vec<_>>();
     serde_json::json!({"entries":entries,"offset":offset,"total":p.visits.len()})
 }
+thread_local! {static UPDATE_PAGE:std::cell::Cell<Option<usize>>=const{std::cell::Cell::new(None)};}
+pub fn updates(hwnd: HWND) -> Result<()> {
+    pages::open(hwnd, usize::MAX, settings::GENERAL.into())?;
+    UPDATE_PAGE.set(pages::active());
+    Ok(())
+}
 pub fn refresh() {
     let scheme = UI.with_borrow(|s| s.scheme);
     for view in pages::views() {
@@ -231,7 +248,7 @@ pub fn refresh() {
         let prefs = settings::read(|p| match url.as_str() {
             settings::VISITS => serde_json::json!({"visitPage":visit_page(p,0)}),
             settings::ABOUT => {
-                serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"author":env!("CARGO_PKG_AUTHORS"),"engine":runtime,"description":env!("CARGO_PKG_DESCRIPTION")})
+                serde_json::json!({"version":concat!("v.",env!("CARGO_PKG_VERSION"),"-stable"),"author":env!("CARGO_PKG_AUTHORS"),"engine":runtime,"description":env!("CARGO_PKG_DESCRIPTION")})
             }
             settings::BOOKMARKS => {
                 let items = p
@@ -242,7 +259,7 @@ pub fn refresh() {
                 serde_json::json!({"bookmarks":items,"groups":p.groups,"hidden":p.hide_bar})
             }
             settings::GENERAL => {
-                serde_json::json!({"updates":super::updater::model(&p.updates),"mode":p.mode,"search":p.search,"folder":p.folder,"custom":p.custom,"restore":p.session.is_some(),"home":p.home,"suggestions":p.suggestions})
+                serde_json::json!({"updates":super::updater::model(&p.updates),"mode":p.mode,"search":p.search,"checkDefault":!p.hide_default_prompt,"askDownload":p.ask_download,"folder":p.folder,"custom":p.custom,"restore":p.session.is_some(),"home":p.home,"suggestions":p.suggestions})
             }
             _ => serde_json::json!({}),
         });
@@ -353,22 +370,25 @@ pub fn capture_title(hwnd: HWND, id: usize) {
     }
 }
 pub fn capture_icon(hwnd: HWND, id: usize) {
-    let Some((url, icon)) = UI.with_borrow(|s| {
+    let Some((url, original, icon)) = UI.with_borrow(|s| {
         let p = &s.tabs.pages[s.tabs.index(id)?];
         let data = p.icon.as_ref()?;
         settings::read(|prefs| {
-            prefs
-                .bookmarks
-                .iter()
-                .any(|b| b.url == p.url && b.icon.is_empty())
+            prefs.bookmarks.iter().any(|b| {
+                (b.url == p.url || Some(&b.url) == p.redirected_from.as_ref()) && b.icon != *data
+            })
         })
-        .then(|| (p.url.clone(), data.clone()))
+        .then(|| (p.url.clone(), p.redirected_from.clone(), data.clone()))
     }) else {
         return;
     };
     if let Err(e) = settings::change(|p| {
-        if let Some(b) = p.bookmarks.iter_mut().find(|b| b.url == url) {
-            b.icon = icon;
+        for b in p
+            .bookmarks
+            .iter_mut()
+            .filter(|b| b.url == url || Some(&b.url) == original.as_ref())
+        {
+            b.icon.clone_from(&icon);
         }
         Ok(())
     }) {
@@ -429,7 +449,13 @@ pub fn run(hwnd: HWND) -> Result<()> {
             && view.preferences_url()? == settings::GENERAL
         {
             let image = settings::read(|p| p.image.clone());
-            view.publish_preferences(&serde_json::json!({"image":*image}))?;
+            let show_updates = UPDATE_PAGE.get() == Some(id);
+            if show_updates {
+                UPDATE_PAGE.take();
+            }
+            view.publish_preferences(
+                &serde_json::json!({"image":*image,"showUpdates":show_updates}),
+            )?;
         }
         focus_editor(id)?;
         for view in pages::views() {
@@ -510,6 +536,10 @@ pub fn run(hwnd: HWND) -> Result<()> {
             crate::suggestions::forget(None)?;
             view.publish_preferences(&serde_json::json!({"forgotten":true}))?;
         }
+        Action::AskDownload { enabled } => settings::change(|p| {
+            p.ask_download = enabled;
+            Ok(())
+        })?,
         Action::Folder => {
             if let Some(folder) = paths::folder(hwnd)? {
                 settings::change(|p| {
@@ -525,6 +555,10 @@ pub fn run(hwnd: HWND) -> Result<()> {
         Action::Bar => return toggle_bar(hwnd),
         Action::Group { name } => {
             settings::change(|p| p.add_group(name))?;
+            return changed(hwnd);
+        }
+        Action::RenameGroup { old, name } => {
+            settings::change(|p| p.rename_group(&old, name))?;
             return changed(hwnd);
         }
         Action::RemoveGroup { name } => {
@@ -551,13 +585,13 @@ pub fn run(hwnd: HWND) -> Result<()> {
             return changed(hwnd);
         }
         Action::Import { command } => return super::importer_ui::run(hwnd, id, command),
+        Action::CheckDefault { enabled } => return super::default_prompt::enable(hwnd, enabled),
         Action::DefaultBrowser { open } => {
-            if open {
-                crate::defaults::open(hwnd)?;
-            }
-            return view.publish_preferences(
-                &serde_json::json!({"defaultStatus":crate::defaults::status()}),
-            );
+            return if open {
+                super::default_prompt::open(hwnd)
+            } else {
+                super::default_prompt::check(hwnd)
+            };
         }
         Action::Clear { options } => {
             if let Some(text) = options.description()

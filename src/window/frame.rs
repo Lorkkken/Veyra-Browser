@@ -34,17 +34,19 @@ pub fn dpi(hwnd: HWND) -> u32 {
     unsafe { GetDpiForWindow(hwnd) }.max(1)
 }
 
-pub fn header_height() -> f32 {
-    HEADER
-        + if super::chrome::UI.with_borrow(|state| state.bookmarks_visible()) {
-            BAR
-        } else {
-            0.
-        }
-}
 pub fn header(hwnd: HWND) -> RECT {
     let mut area = client(hwnd);
-    area.bottom = area.bottom.min(pixels(header_height(), dpi(hwnd)));
+    let dpi = dpi(hwnd);
+    let height = super::chrome::UI.with_borrow(|state| {
+        let bar = if state.bookmarks_visible() { BAR } else { 0. };
+        let prompt = if state.default_prompt {
+            crate::ui::layout::Layout::prompt_height(area.right as f32 * BASE_DPI / dpi as f32)
+        } else {
+            0.
+        };
+        HEADER + bar + prompt
+    });
+    area.bottom = area.bottom.min(pixels(height, dpi));
     area
 }
 

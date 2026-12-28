@@ -1,4 +1,6 @@
 //! Opt-in end-to-end test. Only the child process sees the disposable profiles.
+#[path = "settings_fixture.rs"]
+mod fixture;
 use super::*;
 use crate::{settings, window};
 use std::fs;
@@ -28,6 +30,26 @@ pub(super) fn attach(engine: &Engine) -> Result<()> {
                     controller.ParentWindow(&mut parent)?;
                     let hwnd = GetAncestor(parent, GA_ROOT);
                     match text.as_str() {
+                        "test:notice-off" | "test:notice-on" | "test:prompt-off" | "test:never" => {
+                            window::test_notice(hwnd, &text)?
+                        }
+                        "test:parallel" | "test:close-tab" => {
+                            window::test_transfer(hwnd, text == "test:parallel")?
+                        }
+                        "test:empty" | "test:folder" => {
+                            window::test_folder(hwnd, text == "test:empty")?
+                        }
+                        "test:panel100" | "test:panel125" | "test:panel150" | "test:panel175"
+                        | "test:panel200" => {
+                            let scale = text[10..].parse::<f64>().unwrap() / 100.;
+                            controller.SetRasterizationScale(scale)?;
+                            controller.SetBounds(RECT {
+                                left: 0,
+                                top: 0,
+                                right: (380. * scale) as i32,
+                                bottom: (440. * scale) as i32,
+                            })?;
+                        }
                         "test:ok" => {
                             TEST.set(false);
                             PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))?;
@@ -56,9 +78,16 @@ pub(super) fn attach(engine: &Engine) -> Result<()> {
             &NavigationCompletedEventHandler::create(Box::new(move |view, _| {
                 if let Some(view) = view {
                     let url = start_page::source_url(&view)?;
-                    if settings::internal(&url) || url == crate::downloads::URL {
+                    if settings::internal(&url) || crate::downloads::is_page(&url) {
                         view.ExecuteScript(
-                            &HSTRING::from(include_str!("settings_test.js")),
+                            &HSTRING::from(
+                                include_str!("settings_test.js")
+                                    .replace("@fixture@", &std::env::var("VEYRA_FIXTURE").unwrap())
+                                    .replace(
+                                        "@restart@",
+                                        &std::env::var("VEYRA_TEST_RESTART").unwrap(),
+                                    ),
+                            ),
                             &ExecuteScriptCompletedHandler::create(Box::new(|r, _| r)),
                         )?;
                     }
@@ -91,7 +120,7 @@ fn settings_flow() {
         let restart = std::env::var("VEYRA_TEST_RESTART").unwrap() == "1";
         window::run(
             if restart {
-                settings::BOOKMARKS
+                crate::navigation::HOME
             } else {
                 settings::GENERAL
             }
@@ -105,14 +134,19 @@ fn settings_flow() {
         );
         return;
     }
+    let origin = fixture::start();
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
+    let save = root.join("save");
+    fs::create_dir(&save).unwrap();
+    fs::write(save.join("sample.txt"), "original").unwrap();
     fs::write(root.join("veyra-test-only"), "").unwrap();
     let prefs = root.join("Veyra Browser/WebView2/VeyraPreferences.json");
     fs::create_dir_all(prefs.parent().unwrap()).unwrap();
     fs::write(
         &prefs,
-        r#"{"updates":{"automatic":false},"suggestions":true}"#,
+        serde_json::json!({"updates":{"automatic":false,"latest":"0.1.6"},"suggestions":true,"folder":save})
+            .to_string(),
     )
     .unwrap();
     let chrome = root.join("Google/Chrome/User Data/Default");
@@ -138,6 +172,7 @@ fn settings_flow() {
                 "engine::settings_test::settings_flow",
                 "--nocapture",
             ])
+            .env("VEYRA_FIXTURE", &origin)
             .env("VEYRA_TEST_RESTART", restart)
             .env("LOCALAPPDATA", root)
             .env("APPDATA", root)
@@ -148,6 +183,33 @@ fn settings_flow() {
         loop {
             if let Some(status) = child.try_wait().unwrap() {
                 assert!(status.success());
+                if restart == "0" {
+                    let mut data: serde_json::Value =
+                        serde_json::from_slice(&fs::read(&prefs).unwrap()).unwrap();
+                    let redirect = data["bookmarks"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|b| b["title"] == "Redirect")
+                        .unwrap();
+                    assert_eq!(
+                        redirect["icon"].as_array().map(Vec::len),
+                        Some(super::ICON_BYTES),
+                        "cached redirect icon"
+                    );
+                    assert_eq!(
+                        fs::read_to_string(save.join("sample.txt")).unwrap(),
+                        "original"
+                    );
+                    assert_eq!(
+                        fs::read_to_string(save.join("sample (2).txt")).unwrap(),
+                        "test"
+                    );
+                    assert_eq!(fs::read_dir(&save).unwrap().count(), 2);
+                    // Exercise the real session restore path on the second launch.
+                    data["session"] = serde_json::json!({"urls":[crate::navigation::HOME,settings::BOOKMARKS],"active":1});
+                    fs::write(&prefs, data.to_string()).unwrap();
+                }
                 break;
             }
             if start.elapsed().as_secs() > 45 {
@@ -160,6 +222,9 @@ fn settings_flow() {
     let json: serde_json::Value = serde_json::from_slice(&fs::read(prefs).unwrap()).unwrap();
     assert_eq!(json["visits"].as_array().unwrap().len(), 2);
     assert_eq!(json["bookmarks"].as_array().unwrap().len(), 2);
+    assert_eq!(json["hide_default_prompt"], true);
+    assert_eq!(json["updates"]["notify"], true);
+    assert_eq!(json["updates"]["automatic"], false);
     assert_eq!(json["search"], "Bing");
     assert_eq!(json["home"]["size"], 67);
     assert_eq!(json["home"]["dim"], 80);

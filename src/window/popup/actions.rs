@@ -152,8 +152,10 @@ pub fn folder(owner: HWND, i: usize) -> Result<()> {
             .map(|(j, b)| Row::new(&b.title, Icon::Globe, Visit(j)))
             .collect::<Vec<_>>()
     });
-    rows.push(Row::new("Библиотека", Icon::Library, Library));
-    show(owner, rows, false)
+    if rows.is_empty() {
+        rows.push(Row::new("Нет закладок", Icon::Folder, Unavailable));
+    }
+    super::show_at(owner, rows, false, Some(i))
 }
 pub fn overflow(owner: HWND) -> Result<()> {
     let visible = chrome::layout(owner).bar.len().saturating_sub(2);

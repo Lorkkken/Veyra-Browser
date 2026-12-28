@@ -1,3 +1,4 @@
+mod edge;
 mod panel;
 
 use super::{address, chrome::UI, pages, report};
@@ -22,7 +23,6 @@ pub const PICK: u32 = WM_APP + 4;
 pub const REFRESH: u32 = WM_APP + 5;
 pub const COMMAND: u32 = WM_APP + 6;
 pub const TIMER: usize = 71;
-pub const COMPLETION: usize = 73;
 
 thread_local! {
     static LOADED:Cell<bool>=const{Cell::new(false)};
@@ -114,23 +114,32 @@ fn pick_one(hwnd: HWND) -> Result<()> {
         return Ok(());
     };
     ensure_history(hwnd);
-    panel::close();
-    let Some(path) = paths::choose(hwnd, &request.suggested_path()?)? else {
-        return Ok(());
-    };
-    let destination = path.to_string_lossy().to_lowercase();
-    let in_use = MODEL.with_borrow(|model| {
-        model.entries.iter().any(|entry| {
-            entry.live.is_some()
-                && entry.record.path.to_string_lossy().to_lowercase() == destination
+    let suggested = request.suggested_path()?;
+    let busy = |path: &std::path::Path| {
+        let destination = path.to_string_lossy().to_lowercase();
+        MODEL.with_borrow(|model| {
+            model.entries.iter().any(|entry| {
+                entry.live.is_some()
+                    && entry.record.path.to_string_lossy().to_lowercase() == destination
+            })
         })
-    });
-    if in_use {
-        return Err(Error::new(
-            E_FAIL,
-            "Another download already uses this file name.",
-        ));
-    }
+    };
+    let (staging, path) = if crate::settings::read(|p| p.ask_download) {
+        panel::close();
+        let Some(path) = paths::choose(hwnd, &suggested)? else {
+            return Ok(());
+        };
+        if busy(&path) {
+            return Err(Error::new(
+                E_FAIL,
+                "Другая загрузка уже использует это имя.",
+            ));
+        }
+        (None, path)
+    } else {
+        let (stage, path) = paths::Staging::automatic(&suggested, request.size(), busy)?;
+        (Some(stage), path)
+    };
     let id = MODEL.with_borrow_mut(|model| {
         model.next = model
             .next
@@ -138,7 +147,7 @@ fn pick_one(hwnd: HWND) -> Result<()> {
             .ok_or_else(|| Error::new(E_FAIL, "Download ID limit reached."))?;
         Ok::<_, Error>(model.next)
     })?;
-    let operation = request.accept(&path)?;
+    let operation = request.accept(staging.as_ref().map_or(&path, |s| &s.file))?;
     let subscription = match operation.subscribe(move || notice(hwnd)) {
         Ok(subscription) => subscription,
         Err(error) => {
@@ -151,6 +160,7 @@ fn pick_one(hwnd: HWND) -> Result<()> {
             id,
             path,
             downloads::Live {
+                staging,
                 operation,
                 _subscription: subscription,
                 _view: view,
@@ -162,7 +172,8 @@ fn pick_one(hwnd: HWND) -> Result<()> {
         );
     });
     save(hwnd);
-    update_indicator(hwnd, false);
+    super::chrome::update(hwnd, |s| s.download_started = Some(Instant::now()));
+    update_indicator(hwnd);
     notice(hwnd);
     Ok(())
 }
@@ -196,50 +207,45 @@ pub fn refresh(hwnd: HWND) {
         .into_iter()
         .filter_map(|(id, operation)| Some((id, operation.snapshot().ok()?)))
         .collect::<Vec<_>>();
-    let (changed, completed, released) = MODEL.with_borrow_mut(|model| {
+    let mut errors = Vec::new();
+    let (changed, released) = MODEL.with_borrow_mut(|model| {
         let now = Instant::now();
         let mut changed = false;
-        let mut completed = false;
         let mut released = Vec::new();
         for (id, snapshot) in snapshots {
             if let Some(entry) = model.entries.iter_mut().find(|entry| entry.record.id == id) {
                 let before = entry.record.status;
                 entry.update(snapshot, now);
                 changed |= before != entry.record.status;
-                completed |= before != Status::Complete && entry.record.status == Status::Complete;
+                if entry.record.status == Status::Complete
+                    && let Some(stage) = entry.live.as_mut().and_then(|live| live.staging.take())
+                    && let Err(e) = stage.finish(&mut entry.record.path)
+                {
+                    errors.push(e);
+                }
                 if entry.can_release() {
                     released.extend(entry.live.take());
                 }
             }
         }
-        (changed, completed, released)
+        (changed, released)
     });
     drop(released);
+    for e in errors {
+        report(hwnd, e);
+    }
     if changed {
         save(hwnd);
     }
-    update_indicator(hwnd, completed);
+    update_indicator(hwnd);
     publish();
 }
 
-fn update_indicator(hwnd: HWND, completed: bool) {
+fn update_indicator(hwnd: HWND) {
     let progress = MODEL.with_borrow(Manager::progress);
-    if completed || UI.with_borrow(|state| state.download_progress) != progress {
-        super::chrome::update(hwnd, |state| {
-            state.download_progress = progress;
-            state.download_completed |= completed;
-        });
+    if UI.with_borrow(|state| state.download_progress) != progress {
+        super::chrome::update(hwnd, |state| state.download_progress = progress);
     }
-    if completed && unsafe { SetTimer(Some(hwnd), COMPLETION, 650, None) } == 0 {
-        end_completion(hwnd);
-    }
-}
-
-pub fn end_completion(hwnd: HWND) {
-    unsafe {
-        let _ = KillTimer(Some(hwnd), COMPLETION);
-    }
-    super::chrome::update(hwnd, |state| state.download_completed = false);
 }
 
 pub(super) fn publish() {
@@ -412,6 +418,10 @@ pub fn is_panel(hwnd: HWND) -> bool {
     panel::owns(hwnd)
 }
 
+pub fn refresh_theme() {
+    panel::refresh_edge();
+}
+
 pub fn reposition(hwnd: HWND) {
     panel::reposition(hwnd);
 }
@@ -420,9 +430,10 @@ pub fn shutdown(hwnd: HWND) {
     panel::close();
     unsafe {
         let _ = KillTimer(Some(hwnd), TIMER);
-        let _ = KillTimer(Some(hwnd), COMPLETION);
     }
     drop(PICKS.take());
+    // Commit completed transfers even if the last progress timer has not fired.
+    refresh(hwnd);
     let mut model = MODEL.take();
     for entry in &mut model.entries {
         if let Some(live) = entry.live.take()

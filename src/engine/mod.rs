@@ -208,7 +208,7 @@ impl Engine {
         &self,
         source: impl Fn(&str, bool) + 'static,
         history: impl Fn(bool, bool) + 'static,
-        started: impl Fn(u64) + 'static,
+        started: impl Fn(u64, String) + 'static,
         completed: impl Fn(u64, bool) + 'static,
     ) -> Result<()> {
         unsafe {
@@ -218,7 +218,9 @@ impl Engine {
                     if let Some(args) = args {
                         let mut id = 0;
                         args.NavigationId(&mut id)?;
-                        started(id);
+                        let mut uri = PWSTR::null();
+                        args.Uri(&mut uri)?;
+                        started(id, take_pwstr(uri));
                     }
                     Ok(())
                 })),

@@ -124,6 +124,11 @@ pub mod metrics {
     pub const STRIP: f32 = 42.;
     pub const TOOLBAR: f32 = 44.;
     pub const BAR: f32 = 28.;
+    pub const UPDATE_WIDTH: f32 = 180.;
+    pub const UPDATE_PADDING: f32 = 10.;
+    pub const PROMPT_WIDE: f32 = 1000.;
+    pub const PROMPT_HEIGHT: f32 = 64.;
+    pub const PROMPT_STACKED: f32 = 102.;
     pub const HEADER: f32 = STRIP + TOOLBAR;
     pub const XS: f32 = 4.;
     pub const S: f32 = 8.;
@@ -157,6 +162,6 @@ pub mod metrics {
     pub const ICON_STROKE: f32 = 1.5;
     pub const DIVIDER: f32 = 1.;
     pub const MENU_WIDTH: f32 = 240.;
-    pub const MENU_PAD: f32 = S;
-    pub const MENU_ROW: f32 = 36.;
+    pub const MENU_PAD: f32 = 6.;
+    pub const MENU_ROW: f32 = 34.;
 }

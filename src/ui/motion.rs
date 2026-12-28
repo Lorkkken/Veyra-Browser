@@ -2,7 +2,7 @@ use super::{
     Page, State,
     layout::{Button, Layout, rect},
 };
-use crate::animation::{self, COLOR, MEDIUM, PRESS, SHORT, SWITCH, Tween};
+use crate::animation::{self, COLOR, PRESS, SHORT, SWITCH, Tween};
 use crate::theme::metrics::{TAB_HEIGHT, TAB_START};
 use crate::theme::{Palette, Scheme};
 use std::{collections::HashMap, rc::Rc, time::Instant};
@@ -27,7 +27,7 @@ pub(super) struct Motion {
     pub focus: Tween,
     pub progress: Tween,
     pub progress_alpha: Tween,
-    pub completion: Tween,
+    pub pulse: f32,
     pub new_tab_x: Tween,
     last_count: Option<usize>,
     dragged: bool,
@@ -46,7 +46,7 @@ impl Motion {
             focus: zero,
             progress: zero,
             progress_alpha: zero,
-            completion: zero,
+            pulse: 0.,
             new_tab_x: zero,
             last_count: None,
             dragged: false,
@@ -128,6 +128,12 @@ impl Motion {
             state.editing as u8 as f32,
             duration(animation::ADDRESS_FOCUS),
         );
+        self.pulse = 0.;
+        if enabled && let Some(start) = state.download_started {
+            let elapsed = now.saturating_duration_since(start).as_secs_f32() * 1000.;
+            self.running |= elapsed < animation::DOWNLOAD_START as f32;
+            self.pulse = animation::download_pulse(elapsed);
+        }
         let active = state.download_progress.is_some();
         if let Some(progress) = state.download_progress {
             self.running |= self
@@ -139,9 +145,6 @@ impl Motion {
         self.running |=
             self.progress_alpha
                 .advance(now, active as u8 as f32, duration(animation::PROGRESS));
-        self.running |=
-            self.completion
-                .advance(now, state.download_completed as u8 as f32, duration(MEDIUM));
 
         let visible = &state.tabs.pages
             [layout.first..(layout.first + layout.count).min(state.tabs.pages.len())];

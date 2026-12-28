@@ -19,6 +19,16 @@ pub const POPUP_OPEN: u32 = 240;
 pub const POPUP_CLOSE: u32 = 180;
 pub const CARD_ENTER: u32 = 220;
 pub const CARD_EXIT: u32 = 200;
+pub const DOWNLOAD_START: u32 = 360;
+pub fn download_pulse(elapsed: f32) -> f32 {
+    let t = (elapsed / DOWNLOAD_START as f32).clamp(0., 1.);
+    let ease_out = |x: f32| 1. - (1. - x).powi(3);
+    if t < 0.5 {
+        ease_out(2. * t)
+    } else {
+        1. - ease_out(2. * t - 1.)
+    }
+}
 pub const PROGRESS: u32 = 180;
 pub const DRAG: u32 = 200;
 pub const POPUP_OFFSET: f32 = 8.;
@@ -169,4 +179,12 @@ mod tests {
         ));
         assert_eq!(tween.value, 0.);
     }
+}
+
+#[test]
+fn download_pulse_has_a_single_peak() {
+    assert_eq!(download_pulse(0.), 0.);
+    assert_eq!(download_pulse(180.), 1.);
+    assert_eq!(download_pulse(360.), 0.);
+    assert_eq!(download_pulse(800.), 0.);
 }

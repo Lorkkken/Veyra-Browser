@@ -68,6 +68,8 @@ pub struct Preferences {
     pub suggestions: bool,
     pub history: crate::suggestions::SearchSuggestionProvider,
     pub folder: Option<PathBuf>,
+    pub ask_download: bool,
+    pub hide_default_prompt: bool,
     pub hide_bar: bool,
     pub groups: Vec<String>,
     pub visits: ArcVisits,
@@ -84,6 +86,24 @@ impl Preferences {
             return Err(Error::new(E_INVALIDARG, "Invalid or duplicate folder."));
         }
         self.groups.push(group.into());
+        Ok(())
+    }
+    pub fn rename_group(&mut self, old: &str, name: String) -> Result<()> {
+        let index = self
+            .groups
+            .iter()
+            .position(|g| g == old)
+            .ok_or(E_INVALIDARG)?;
+        if old == name.trim() {
+            return Ok(());
+        }
+        self.add_group(name)?;
+        self.groups[index] = self.groups.pop().expect("group just added");
+        for bookmark in &mut self.bookmarks {
+            if bookmark.group == old {
+                bookmark.group.clone_from(&self.groups[index]);
+            }
+        }
         Ok(())
     }
     pub fn reorder(&mut self, from: usize, to: usize) -> Result<()> {

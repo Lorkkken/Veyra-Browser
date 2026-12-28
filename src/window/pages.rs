@@ -37,6 +37,9 @@ pub fn start(hwnd: HWND, env: Environment, url: String) -> Result<()> {
     chrome::measure(hwnd)?;
     ENV.set(Some(env));
     super::updater::start(hwnd);
+    if let Err(e) = super::default_prompt::startup(hwnd) {
+        super::report(hwnd, e);
+    }
     if let Some(index) = super::session::restore(hwnd)
         && url == HOME
     {
@@ -310,7 +313,14 @@ fn attach(hwnd: HWND, id: usize, view: Engine) -> Result<()> {
                 p.forward = forward;
             })
         },
-        move |nav| update(hwnd, id, |p| p.started(nav)),
+        move |nav, target| {
+            update(hwnd, id, |p| {
+                if p.loading != Some(nav) {
+                    p.initial_url = crate::settings::marked(&target).then_some(target);
+                }
+                p.started(nav)
+            })
+        },
         move |nav, success| {
             let url = UI.with_borrow(|s| s.tabs.index(id).map(|i| s.tabs.pages[i].url.clone()));
             if let Some((view, url)) = find_engine(id).zip(url) {

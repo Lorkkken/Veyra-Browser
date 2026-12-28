@@ -15,8 +15,10 @@ pub struct State {
     pub mode: Mode,
     pub scheme: crate::theme::Scheme,
     pub download_progress: Option<f32>,
-    pub download_completed: bool,
+    pub download_started: Option<std::time::Instant>,
     pub downloads_open: bool,
+    pub default_prompt: bool,
+    pub update_badge: bool,
     pub drag_x: Option<f32>,
     pub editing: bool,
     pub bar: Vec<(Button, f32)>,
@@ -34,6 +36,8 @@ pub struct Page {
     pub url: String,
     pub title: Vec<u16>,
     pub icon: Option<Vec<u8>>,
+    pub initial_url: Option<String>,
+    pub redirected_from: Option<String>,
     pub pending_title: bool,
     pub presentable: bool,
     pub ready: bool,
@@ -74,7 +78,16 @@ impl Page {
     pub fn document(&mut self, url: &str, new_document: bool) {
         if new_document {
             self.title.clear();
-            self.icon = None;
+            self.redirected_from = self.initial_url.take().filter(|initial| initial != url);
+            self.icon = crate::settings::read(|p| {
+                p.bookmarks
+                    .iter()
+                    .find(|b| {
+                        (b.url == url || self.redirected_from.as_ref() == Some(&b.url))
+                            && b.icon.len() == crate::engine::ICON_BYTES
+                    })
+                    .map(|b| b.icon.clone())
+            });
         }
         if self.url != url {
             self.pending_title = false;
@@ -89,6 +102,7 @@ impl Page {
     pub fn completed(&mut self, id: u64, success: bool) {
         // A superseded navigation can finish after its replacement starts.
         if self.loading == Some(id) {
+            self.initial_url = None;
             self.loading = None;
             self.success = success;
         }
@@ -111,6 +125,7 @@ impl State {
         if self.bookmarks_visible() {
             layout.bookmarks(&self.bar);
         }
+        layout.notices(self.update_badge, self.default_prompt);
         layout
     }
 
@@ -124,7 +139,7 @@ impl State {
             Privacy => true,
             TabList | Minimize | Maximize | Close | Menu => true,
             TabClose(_) | NewTab | Tab(_) | Address => true,
-            Downloads => true,
+            Downloads | Update | SetDefault | NotNow | Never => true,
             Mark(_) | Folder(_) | Overflow | Bar | Extensions => true,
             Star => page.is_some_and(|p| {
                 p.ready

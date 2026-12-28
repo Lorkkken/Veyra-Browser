@@ -116,7 +116,7 @@ fn offline_and_rate_limits() {
         assert!(err.retry >= at + 300);
     }
     let p = Preferences {
-        last: 1000,
+        successful: 1000,
         ..Default::default()
     };
     assert!(!p.due(87399));
@@ -154,4 +154,116 @@ fn rejects_bad_digest_and_respects_defer_time() {
     };
     assert!(!p.due(99999));
     assert!(p.due(100000));
+}
+
+#[test]
+fn veyra_tags_and_precedence() {
+    for tag in ["v.0.1.5-stable", "v0.1.5", "v.0.1.5", "0.1.5"] {
+        assert_eq!(normalize(tag).unwrap(), v("0.1.5"));
+    }
+    for tag in ["v.0.1.5-beta", "v0.1.5-beta", "0.1.5-beta"] {
+        assert_eq!(normalize(tag).unwrap(), v("0.1.5-beta"));
+    }
+    assert!(normalize("beta").is_err());
+    let data = json!([
+        release("v.0.1.2-beta", true),
+        release("v.0.1.1-beta", true),
+        release("beta", true)
+    ]);
+    let c = mock(data.clone(), Channel::Beta);
+    assert_eq!(
+        c.best(&v("0.1.0-beta"), None).unwrap().version,
+        v("0.1.2-beta")
+    );
+    assert!(mock(data, Channel::Stable).latest().is_none());
+    let both = json!([
+        release("v.0.1.5-stable", false),
+        release("v.0.1.10-beta", false),
+        release("v.0.1.9-stable", true)
+    ]);
+    let stable = mock(both.clone(), Channel::Stable);
+    assert_eq!(stable.latest(), Some(&v("0.1.5")));
+    assert!(stable.best(&v("0.1.5"), None).is_none());
+    assert_eq!(mock(both, Channel::Beta).latest(), Some(&v("0.1.10-beta")));
+}
+
+#[test]
+fn malformed_catalog_is_a_failure() {
+    let err = scan(&mut Cache::default(), Channel::Stable, |_, _| {
+        Ok(page(json!({"error":"bad response"})))
+    })
+    .unwrap_err();
+    assert!(err.message.contains("обработать"));
+}
+
+#[test]
+fn versioned_exe_only_matches_its_exact_tag() {
+    let tag = "v.0.1.2-beta";
+    let mut item = release(tag, true);
+    let name = format!("Veyra-{tag}.exe");
+    item["assets"][0]["name"] = json!(name);
+    item["assets"][0]["browser_download_url"] = json!(format!("{BASE}/{tag}/{name}"));
+    let c = mock(json!([item.clone()]), Channel::Beta);
+    assert_eq!(c.best(&v("0.1.0-beta"), None).unwrap().binary.name, name);
+    item["tag_name"] = json!("v.0.1.9-beta");
+    assert!(mock(json!([item]), Channel::Beta).offers.is_empty());
+}
+
+#[test]
+#[ignore = "reads official GitHub release metadata"]
+fn live_channels() {
+    let mut cache = Cache::default();
+    for channel in [Channel::Stable, Channel::Beta] {
+        let c = api::check(&mut cache, channel).unwrap();
+        eprintln!(
+            "{channel:?}: {} packages, latest {:?}",
+            c.offers.len(),
+            c.latest().map(ToString::to_string)
+        );
+        if channel == Channel::Stable {
+            assert!(c.offers.iter().all(|o| o.version.pre.is_empty()));
+        }
+        if let Some(o) = c.best(&v(VERSION), None) {
+            assert!(o.version.cmp_precedence(&v(VERSION)).is_gt());
+        }
+    }
+}
+
+#[test]
+fn daily_schedule_and_persistent_notice() {
+    let mut prefs: Preferences =
+        serde_json::from_str(r#"{"automatic":false,"channel":"Stable","last":150}"#).unwrap();
+    assert!(prefs.notify && !prefs.due(999999));
+    prefs.automatic = true;
+    assert!(prefs.due(151));
+    prefs.success(Some("0.1.6".into()), 200);
+    prefs.last = 400;
+    assert!(!prefs.due(86599) && prefs.due(86600));
+    prefs.retry_network = 87500;
+    let mut loaded: Preferences =
+        serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+    assert!(!loaded.due(86601) && loaded.due(87500));
+    assert!(loaded.badge(&v("0.1.5")) && !loaded.badge(&v("0.1.6")));
+    loaded.notify = false;
+    assert!(!loaded.badge(&v("0.1.5")) && loaded.due(87500));
+    loaded.notify = true;
+    loaded.automatic = false;
+    assert!(loaded.badge(&v("0.1.5")) && !loaded.due(87500));
+}
+#[test]
+fn versioned_installer_precedes_portable() {
+    let tag = "v.0.1.5-stable";
+    let mut r = release(tag, false);
+    r["assets"]=json!([format!("Veyra-{tag}.exe"),format!("Veyra-{tag}-Setup.exe")].map(|name|json!({"name":name,"size":123,"browser_download_url":format!("{BASE}/{tag}/{name}"),"digest":format!("sha256:{}","0".repeat(64))})));
+    let c = mock(json!([r]), Channel::Stable);
+    assert!(c.best(&v("0.1.5-beta"), None).unwrap().installer());
+}
+
+#[test]
+fn legacy_notice_survives_an_empty_catalog() {
+    let mut p: Preferences =
+        serde_json::from_str(r#"{"latest":"0.1.6","channel":"Stable"}"#).unwrap();
+    p.success(None, 999);
+    assert!(p.badge(&v("0.1.5")));
+    assert!(!p.badge(&v("0.1.6")));
 }

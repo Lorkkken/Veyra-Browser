@@ -30,6 +30,8 @@ const FALLBACK: usize = 2;
 const CLASS: PCWSTR = w!("VeyraDownloadsPanel");
 
 thread_local! {
+    static SIZING: Cell<bool> = const {Cell::new(false)};
+    static BORDER:RefCell<Option<super::edge::Edge>>=const{RefCell::new(None)};
     static OPACITY:Cell<Option<Tween>>=const{Cell::new(None)};
 static CLOSING:Cell<bool>=const{Cell::new(false)};
 static HWND_PANEL: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
@@ -77,6 +79,39 @@ pub fn dismiss() {
     }
     fade(hwnd);
 }
+fn sync_edge(hwnd: HWND) {
+    let alpha = OPACITY.get().map_or(1., |a| a.value);
+    BORDER.with_borrow(|edge| {
+        if let Some(edge) = edge
+            && let Err(e) = edge.show(hwnd, alpha)
+            && let Ok(owner) = unsafe { GetWindow(hwnd, GW_OWNER) }
+        {
+            report(owner, e);
+        }
+    });
+}
+fn make_edge(hwnd: HWND) -> Result<()> {
+    let scheme = UI.with_borrow(|s| s.scheme);
+    if SIZING.replace(true) {
+        return Ok(());
+    }
+    let edge = super::edge::Edge::new(hwnd, super::super::frame::dpi(hwnd), scheme.palette());
+    SIZING.set(false);
+    BORDER.set(Some(edge?));
+    if unsafe { IsWindowVisible(hwnd) }.as_bool() {
+        sync_edge(hwnd);
+    }
+    Ok(())
+}
+pub fn refresh_edge() {
+    let hwnd = HWND_PANEL.get();
+    if !hwnd.is_invalid()
+        && let Err(e) = make_edge(hwnd)
+    {
+        close();
+        super::super::report(hwnd, e);
+    }
+}
 fn fade(hwnd: HWND) {
     let Some(mut alpha) = OPACITY.get() else {
         return;
@@ -100,6 +135,9 @@ fn fade(hwnd: HWND) {
     );
     OPACITY.set(Some(alpha));
     position(hwnd, alpha.value);
+    if unsafe { IsWindowVisible(hwnd) }.as_bool() {
+        sync_edge(hwnd);
+    }
     unsafe {
         if SetLayeredWindowAttributes(
             hwnd,
@@ -135,6 +173,7 @@ fn reveal(hwnd: HWND) {
             let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
         }
         let _ = ShowWindow(hwnd, SW_SHOW);
+        sync_edge(hwnd);
     }
     if let Some(engine) = view() {
         let _ = engine.panel_motion(true);
@@ -163,14 +202,7 @@ pub fn toggle(owner: HWND) -> Result<()> {
         return Ok(());
     };
     let hwnd = create(owner)?;
-    let area = super::super::frame::client(hwnd);
-    if let Err(e) = super::super::content::round(
-        hwnd,
-        area.right,
-        area.bottom,
-        crate::theme::radius::PANEL,
-        super::super::frame::dpi(hwnd),
-    ) {
+    if let Err(e) = make_edge(hwnd) {
         unsafe {
             let _ = DestroyWindow(hwnd);
         }
@@ -306,6 +338,9 @@ pub fn reposition(owner: HWND) {
         let bounds = anchor(owner);
         if ANCHOR.replace(bounds) != bounds {
             position(hwnd, OPACITY.get().map_or(1., |opacity| opacity.value));
+            if unsafe { IsWindowVisible(hwnd) }.as_bool() {
+                sync_edge(hwnd);
+            }
         }
     }
 }
@@ -378,6 +413,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: 
         }
         WM_DESTROY => {
             super::super::frame_clock::cancel(hwnd, FADE);
+            drop(BORDER.take());
             OPACITY.set(None);
             CLOSING.set(false);
             if HWND_PANEL.get() == hwnd {
@@ -389,15 +425,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: 
             }
         }
         WM_SIZE | WM_MOVE => {
-            if message == WM_SIZE {
-                let area = super::super::frame::client(hwnd);
-                let _ = super::super::content::round(
-                    hwnd,
-                    area.right,
-                    area.bottom,
-                    crate::theme::radius::PANEL,
-                    super::super::frame::dpi(hwnd),
-                );
+            if HWND_PANEL.get() == hwnd && message == WM_SIZE && wp.0 != SIZE_MINIMIZED as usize {
+                refresh_edge();
+            }
+            if message == WM_MOVE
+                && HWND_PANEL.get() == hwnd
+                && unsafe { IsWindowVisible(hwnd) }.as_bool()
+            {
+                sync_edge(hwnd);
             }
             if let Some(view) = view() {
                 if message == WM_MOVE {
@@ -413,13 +448,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: 
         WM_DPICHANGED => {
             // Win32 supplies a suggested outer rectangle in physical pixels.
             let rect = unsafe { *(lp.0 as *const windows::Win32::Foundation::RECT) };
-            let _ = super::super::content::round(
-                hwnd,
-                rect.right - rect.left,
-                rect.bottom - rect.top,
-                crate::theme::radius::PANEL,
-                wp.0 as u16 as u32,
-            );
+            ANCHOR.set(rect);
             unsafe {
                 let _ = SetWindowPos(
                     hwnd,

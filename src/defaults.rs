@@ -5,39 +5,54 @@ use windows::{
     },
     core::{Error, HSTRING, PWSTR, Result, w},
 };
-pub fn status() -> String {
-    ["http", "https", ".htm", ".html"]
-        .map(|key| {
-            let mut buf = [0u16; 2048];
-            let mut len = buf.len() as u32;
-            let flag = if key.starts_with('.') {
-                ASSOCF(0)
-            } else {
-                ASSOCF_IS_PROTOCOL
+pub struct Status {
+    pub description: String,
+    pub needs_prompt: bool,
+}
+fn association(key: &str) -> Option<bool> {
+    let mut buf = [0u16; 2048];
+    let mut len = buf.len() as u32;
+    let flag = if key.starts_with('.') {
+        ASSOCF(0)
+    } else {
+        ASSOCF_IS_PROTOCOL
+    };
+    let hr = unsafe {
+        AssocQueryStringW(
+            flag,
+            ASSOCSTR_PROGID,
+            &HSTRING::from(key),
+            None,
+            Some(PWSTR(buf.as_mut_ptr())),
+            &mut len,
+        )
+    };
+    (hr.0 == 0).then(|| {
+        String::from_utf16_lossy(&buf)
+            .trim_end_matches('\0')
+            .eq_ignore_ascii_case("VeyraHTML")
+    })
+}
+pub fn status() -> Status {
+    let keys = ["http", "https", ".htm", ".html"];
+    let owners = keys.map(association);
+    let description = keys
+        .into_iter()
+        .zip(owners)
+        .map(|(key, owner)| {
+            let text = match owner {
+                Some(true) => "Veyra",
+                Some(false) => "другое приложение",
+                None => "не определено",
             };
-            let hr = unsafe {
-                AssocQueryStringW(
-                    flag,
-                    ASSOCSTR_PROGID,
-                    &HSTRING::from(key),
-                    None,
-                    Some(PWSTR(buf.as_mut_ptr())),
-                    &mut len,
-                )
-            };
-            let result = if hr.0 != 0 {
-                "не определено"
-            } else if String::from_utf16_lossy(&buf)
-                .trim_end_matches('\0')
-                .eq_ignore_ascii_case("VeyraHTML")
-            {
-                "Veyra"
-            } else {
-                "другое приложение"
-            };
-            format!("{key} — {result}")
+            format!("{key} — {text}")
         })
-        .join(" · ")
+        .collect::<Vec<_>>()
+        .join(" · ");
+    Status {
+        description,
+        needs_prompt: owners[..2].contains(&Some(false)),
+    }
 }
 pub fn open(hwnd: HWND) -> Result<()> {
     if unsafe {
@@ -63,7 +78,7 @@ fn registration_contract() {
     let script = include_str!("../packaging/veyra.iss");
     for kind in ["http", "https", ".htm", ".html"] {
         assert!(script.contains(&format!("ValueName: \"{kind}\"; ValueData: \"VeyraHTML\"")));
-        assert!(status().contains(kind));
+        assert!(status().description.contains(kind));
     }
     assert!(!script.contains("UserChoice"));
 }

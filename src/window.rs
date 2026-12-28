@@ -1,6 +1,7 @@
 mod address;
 mod chrome;
 mod content;
+mod default_prompt;
 pub(crate) mod download_ui;
 mod frame;
 mod frame_clock;
@@ -8,6 +9,63 @@ mod importer_ui;
 mod keys;
 mod pages;
 mod popup;
+#[cfg(test)]
+pub(crate) use popup::test_folder;
+#[cfg(test)]
+pub(crate) fn test_transfer(hwnd: HWND, start: bool) -> Result<()> {
+    chrome::UI.with_borrow(|s| {
+        assert!(s.download_started.is_some());
+        assert!(s.download_progress.is_some());
+        assert!(!s.downloads_open);
+    });
+    if start {
+        pages::open(
+            hwnd,
+            usize::MAX,
+            format!("{}/file", std::env::var("VEYRA_FIXTURE").unwrap()),
+        )?;
+        pages::select(hwnd, 0)?;
+    } else {
+        assert_eq!(
+            pages::active(),
+            chrome::UI.with_borrow(|s| Some(s.tabs.pages[0].id))
+        );
+        pages::close(hwnd, 1)?;
+    }
+    Ok(())
+}
+#[cfg(test)]
+pub(crate) fn test_notice(hwnd: HWND, msg: &str) -> Result<()> {
+    let layout = chrome::layout(hwnd);
+    let button = |b| {
+        layout
+            .notices
+            .iter()
+            .find(|(kind, _)| *kind == b)
+            .map(|(_, r)| *r)
+    };
+    use crate::ui::layout::Button;
+    match msg {
+        "test:notice-on" | "test:notice-off" => {
+            assert_eq!(button(Button::Update).is_some(), msg.ends_with("on"))
+        }
+        "test:prompt-off" => assert!(button(Button::Never).is_none()),
+        "test:never" => {
+            if let Some(b) = button(Button::Never) {
+                let x = ((b.left + b.right) * 0.5 * layout.scale) as isize;
+                let y = ((b.top + b.bottom) * 0.5 * layout.scale) as isize;
+                for msg in [WM_LBUTTONDOWN, WM_LBUTTONUP] {
+                    chrome::mouse(hwnd, msg, LPARAM((y << 16) | x))?;
+                }
+            } else {
+                assert!(!crate::defaults::status().needs_prompt);
+                default_prompt::enable(hwnd, false)?;
+            }
+        }
+        _ => unreachable!(),
+    }
+    Ok(())
+}
 mod preferences;
 pub(crate) mod session;
 mod updater;
@@ -229,6 +287,17 @@ unsafe extern "system" fn window_proc(
                 report(hwnd, e)
             }
         }
+        default_prompt::DONE => {
+            if let Err(e) = default_prompt::complete(hwnd) {
+                report(hwnd, e)
+            }
+        }
+        WM_ACTIVATE if wparam.0 as u16 != WA_INACTIVE as u16 => {
+            if let Err(e) = default_prompt::activated(hwnd) {
+                report(hwnd, e)
+            }
+            return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+        }
         updater::DONE => {
             if let Err(e) = updater::complete(hwnd) {
                 report(hwnd, e)
@@ -265,7 +334,6 @@ unsafe extern "system" fn window_proc(
             chrome::invalidate(hwnd)
         }
         WM_TIMER if wparam.0 == download_ui::TIMER => download_ui::refresh(hwnd),
-        WM_TIMER if wparam.0 == download_ui::COMPLETION => download_ui::end_completion(hwnd),
         crate::settings::WRITE_ERROR => show_error(&Error::new(
             windows::Win32::Foundation::E_FAIL,
             "Failed to save Veyra preferences. Check storage and permissions.",

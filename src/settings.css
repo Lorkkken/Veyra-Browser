@@ -131,3 +131,21 @@ dialog form { justify-content:flex-end }
  .category small {grid-column:2;max-width:none;text-align:left;margin:0}
  .category .v-check {grid-area:1/3/3}
 }
+
+#advanced .links button {height:36px;border-radius:8px;padding-block:0}
+#groups:not(:empty) {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(224px,100%),1fr));gap:4px var(--gap);margin:var(--pad) 0;max-height:300px;overflow:auto}
+#groups>div {display:flex;align-items:center;min-width:0;gap:var(--gap);padding-left:12px;background:var(--container);border-radius:var(--control)}
+#groups svg {width:16px;height:16px;flex:none;color:var(--icon)}
+#groups span {flex:1;min-width:0}
+#groups span,#saved a,#saved small {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#groups button {width:36px;padding:0}
+#groupMenu {margin:0;inset:auto;min-width:160px;border:1px solid var(--outline);border-radius:var(--card);padding:6px;color:var(--text);background:var(--surface)}
+#groupMenu:popover-open {display:grid;gap:4px}
+#groupMenu button {justify-content:start;height:34px;min-height:34px;padding:0 12px;border:0;border-radius:var(--control)}
+#groupMenu button:hover {background:var(--hover)}
+#groupMenu button:active {background:var(--pressed)}
+#groupMenu button:focus-visible {outline:2px solid var(--primary);outline-offset:-2px}
+#advanced .row {margin-bottom:var(--pad)}
+#groupDialog input,#groupNotice {width:100%}
+#saved article {margin-bottom:var(--gap);padding:12px var(--pad)}
+#edit .v-select {max-width:min(220px,100%)}

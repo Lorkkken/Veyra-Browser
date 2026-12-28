@@ -3,7 +3,7 @@ use reqwest::blocking::{Client, Response};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::{Read, Seek, Write},
     os::windows::fs::OpenOptionsExt,
     time::Duration,
 };
@@ -16,11 +16,33 @@ use windows::{
 };
 
 pub struct Verified {
-    _lock: File,
+    lock: File,
     directory: tempfile::TempDir,
     pub signed: bool,
 }
 impl Verified {
+    // A standalone EXE is never passed to the installer launcher.
+    pub fn save(
+        mut self,
+        folder: &std::path::Path,
+        name: &str,
+    ) -> Result<std::path::PathBuf, String> {
+        let target = crate::downloads::paths::available(&folder.join(name), |_| false)
+            .map_err(|e| e.to_string())?;
+        let mut write = || -> std::io::Result<()> {
+            let mut temp = tempfile::NamedTempFile::new_in(folder)?;
+            self.lock.rewind()?;
+            std::io::copy(&mut self.lock, &mut temp)?;
+            temp.as_file().sync_all()?;
+            let mut zone = temp.path().as_os_str().to_owned();
+            zone.push(":Zone.Identifier");
+            fs::write(zone, b"[ZoneTransfer]\r\nZoneId=3\r\n")?;
+            temp.persist_noclobber(&target)?;
+            Ok(())
+        };
+        write().map_err(|e| e.to_string())?;
+        Ok(target)
+    }
     // The normal Shell open path preserves Windows reputation and elevation prompts.
     pub fn launch(self) -> WinResult<()> {
         let dir = self.directory.path();
@@ -51,6 +73,13 @@ fn get(http: &Client, a: &super::Asset) -> Result<Response, String> {
     Ok(response)
 }
 pub(super) fn expected(digest: Option<&str>, sums: Option<&str>) -> Result<String, String> {
+    expected_for(SETUP, digest, sums)
+}
+fn expected_for(
+    filename: &str,
+    digest: Option<&str>,
+    sums: Option<&str>,
+) -> Result<String, String> {
     let mut hash = None;
     let mut add = |value: &str| -> Result<(), String> {
         if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -71,14 +100,14 @@ pub(super) fn expected(digest: Option<&str>, sums: Option<&str>) -> Result<Strin
         for line in body.trim_start_matches('\u{feff}').lines() {
             let mut fields = line.split_whitespace();
             if let (Some(value), Some(name), None) = (fields.next(), fields.next(), fields.next())
-                && name.trim_start_matches('*') == SETUP
+                && name.trim_start_matches('*') == filename
             {
                 add(value)?;
                 found = true;
             }
         }
         if !found {
-            return Err("В SHA256SUMS.txt нет установщика".into());
+            return Err("В SHA256SUMS.txt нет нужного EXE".into());
         }
     }
     hash.ok_or_else(|| "Нет SHA-256".into())
@@ -87,7 +116,7 @@ pub(super) fn verify(reader: impl Read, size: u64, hash: &str) -> Result<(), Str
     let mut sha = Sha256::new();
     let count = std::io::copy(&mut reader.take(size + 1), &mut sha).map_err(|e| e.to_string())?;
     if count != size || format!("{:x}", sha.finalize()) != hash {
-        return Err("Размер или SHA-256 установщика не совпадает".into());
+        return Err("Размер или SHA-256 файла не совпадает".into());
     }
     Ok(())
 }
@@ -105,14 +134,18 @@ pub fn download(offer: &Offer) -> Result<Verified, String> {
     } else {
         None
     };
-    let hash = expected(offer.setup.digest.as_deref(), sums.as_deref())?;
+    let hash = expected_for(
+        &offer.binary.name,
+        offer.binary.digest.as_deref(),
+        sums.as_deref(),
+    )?;
     let directory = tempfile::Builder::new()
         .prefix("Veyra-update-")
         .tempdir()
         .map_err(|e| e.to_string())?;
     let path = directory.path().join(SETUP);
-    let response = get(&http, &offer.setup)?;
-    let size = offer.setup.size;
+    let response = get(&http, &offer.binary)?;
+    let size = offer.binary.size;
     let write = || -> std::io::Result<File> {
         let mut file = File::create_new(&path)?;
         std::io::copy(&mut response.take(size + 1), &mut file)?;
@@ -127,13 +160,42 @@ pub fn download(offer: &Offer) -> Result<Verified, String> {
     };
     let lock = write().map_err(|e| e.to_string())?;
     verify(&lock, size, &hash)?;
-    if trust::product_version(&path)? != offer.version.to_string() {
-        return Err("Версия установщика не совпадает с тегом релиза".into());
+    if super::normalize(&trust::product_version(&path)?)
+        .ok()
+        .as_ref()
+        != Some(&offer.version)
+    {
+        return Err("Версия файла не совпадает с тегом релиза".into());
     }
     let signed = trust::signature(&path)?;
     Ok(Verified {
-        _lock: lock,
+        lock,
         directory,
         signed,
     })
+}
+
+#[test]
+fn standalone_copy_preserves_existing_file_and_zone() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join(SETUP);
+    fs::write(&path, "content").unwrap();
+    let lock = File::open(&path).unwrap();
+    let target = tempfile::tempdir().unwrap();
+    let original = target.path().join("Veyra-1.0.0.exe");
+    fs::write(&original, "original").unwrap();
+    let saved = Verified {
+        lock,
+        directory,
+        signed: false,
+    }
+    .save(target.path(), "Veyra-1.0.0.exe")
+    .unwrap();
+    assert_eq!(fs::read_to_string(original).unwrap(), "original");
+    assert_eq!(fs::read_to_string(&saved).unwrap(), "content");
+    assert!(
+        fs::read_to_string(format!("{}:Zone.Identifier", saved.display()))
+            .unwrap()
+            .contains("ZoneId=3")
+    );
 }

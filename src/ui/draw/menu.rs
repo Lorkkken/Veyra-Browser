@@ -29,7 +29,7 @@ impl Renderer {
             for (i, row) in rows.iter().enumerate() {
                 let y = MENU_PAD + i as f32 * MENU_ROW;
                 let x = MENU_PAD + S;
-                let top = y + (MENU_ROW - ICON) / 2.;
+                let top = y + (MENU_ROW - FAVICON) / 2.;
                 let bounds = rect(MENU_PAD, y, MENU_WIDTH - 2. * MENU_PAD, MENU_ROW);
                 let hot = crate::animation::mix(c.hover, c.pressed, row.press.value);
                 self.fill(
@@ -40,8 +40,7 @@ impl Renderer {
                 let bitmap = match row.action {
                     crate::ui::menu::Action::Visit(i) => crate::settings::read(|p| {
                         p.bookmarks.get(i).is_some_and(|b| {
-                            let inset = (ICON - FAVICON) / 2.;
-                            self.image(&b.icon, rect(x + inset, top + inset, FAVICON, FAVICON), 1.)
+                            self.image(&b.icon, rect(x, top, FAVICON, FAVICON), 1.)
                         })
                     }),
                     _ => false,
@@ -49,26 +48,26 @@ impl Renderer {
                 if !bitmap {
                     self.icon(
                         row.icon,
-                        rect(x, top, ICON, ICON),
-                        ICON,
+                        rect(x, top, FAVICON, FAVICON),
+                        FAVICON,
                         if row.enabled { c.icon } else { c.disabled },
                     );
                 }
                 self.write(
                     &row.text,
                     Rect {
-                        left: x + ICON + M,
-                        right: bounds.right - S - if row.enabled { 0. } else { ICON },
+                        left: x + FAVICON + M,
+                        right: bounds.right - S - if row.enabled { 0. } else { FAVICON },
                         ..bounds
                     },
                     &self.text,
                     if row.enabled { c.text } else { c.secondary },
                 );
-                if !row.enabled {
+                if !row.enabled && !matches!(row.icon, Icon::Folder) {
                     self.icon(
                         Icon::Ban,
-                        rect(bounds.right - S - ICON, top, ICON, ICON),
-                        ICON,
+                        rect(bounds.right - S - FAVICON, top, FAVICON, FAVICON),
+                        FAVICON,
                         c.disabled,
                     );
                 }

@@ -105,19 +105,25 @@ pub fn scan(
             status,
             headers,
             body,
-        } = get(i + 1, old.and_then(|p| p.etag.as_deref()))?;
+        } = get(i + 1, old.and_then(|p| p.etag.as_deref()))
+            .map_err(|_| String::from("Не удалось подключиться к GitHub."))?;
         let header = |key: &str| headers.get(key).and_then(|h| h.to_str().ok());
         match status {
             304 if old.is_some() => {}
             200 => {
                 let mut releases: Vec<Release> = serde_json::from_slice(&body)
-                    .map_err(|_| String::from("Некорректный ответ GitHub"))?;
+                    .map_err(|_| String::from("Не удалось обработать данные релизов."))?;
                 for r in &mut releases {
                     if let Some(notes) = &mut r.body {
                         notes.truncate(notes.floor_char_boundary(12000))
                     }
-                    r.assets
-                        .retain(|a| matches!(a.name.as_str(), super::SETUP | super::SUMS));
+                    let portable = format!("Veyra-{}.exe", r.tag_name);
+                    let setup = format!("Veyra-{}-Setup.exe", r.tag_name);
+                    r.assets.retain(|a| {
+                        matches!(a.name.as_str(), super::SETUP | super::SUMS)
+                            || a.name == setup
+                            || a.name == portable
+                    });
                 }
                 let more =
                     header("link").map_or(releases.len() == 100, |s| s.contains("rel=\"next\""));
@@ -140,11 +146,13 @@ pub fn scan(
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0);
                 return Err(Failure {
-                    message: format!("GitHub ограничил запросы (HTTP {status}). Повторите позже."),
+                    message: format!(
+                        "Превышен лимит запросов GitHub API (HTTP {status}). Повторите позже."
+                    ),
                     retry: reset.max(now().saturating_add(delay)),
                 });
             }
-            _ => return Err(format!("Ошибка GitHub HTTP {status}").into()),
+            _ => return Err(format!("Не удалось подключиться к GitHub. HTTP {status}").into()),
         }
         let page = &cache.0[i];
         for r in &page.releases {

@@ -1,22 +1,22 @@
-# Veyra Browser 0.1.0-beta
+# Veyra Browser v.0.1.5-stable
 
 Lightweight and privacy-focused web browser built with Rust and Material Design 3.
 
-**Application** Veyra · **Channel** Beta · **Author and publisher** Lorkken  
+**Application** Veyra · **Channel** Stable · **Author and publisher** Lorkken  
 **Platform** Windows 10/11 x64 (x86_64) · Copyright © 2026 Lorkken
 
 ## Install and run
 
-1. Compare the SHA-256 of `Veyra_Setup.exe` with `SHA256SUMS.txt` using `Get-FileHash .\Veyra_Setup.exe -Algorithm SHA256`. Both release executables are unsigned.
-2. Run **Veyra_Setup.exe** as the current user. Select English or Russian and choose the installation directory. The default is `%LOCALAPPDATA%\Programs\Veyra Browser`.
+1. Compare the SHA-256 of `Veyra-v.0.1.5-stable-Setup.exe` with `SHA256SUMS.txt` using `Get-FileHash .\Veyra-v.0.1.5-stable-Setup.exe -Algorithm SHA256`. Both release executables are unsigned.
+2. Run **Veyra-v.0.1.5-stable-Setup.exe** as the current user. Select English or Russian and choose the installation directory. The default is `%LOCALAPPDATA%\Programs\Veyra Browser`.
 3. Install the [Microsoft Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download-section) if missing, then rerun Setup. Setup only offers to open Microsoft's page with your consent.
 4. Launch **Veyra Browser** from Start or the optional desktop shortcut. Settings → О браузере shows the application and runtime versions.
 
-You can also run `Veyra.exe` directly with the Runtime installed. Keep the third-party notices with it. Run `.\Veyra.exe https://example.org/` to open an initial URL.
+You can also run `Veyra-v.0.1.5-stable.exe` directly with the Runtime installed. Keep the third-party notices with it. Run `.\Veyra-v.0.1.5-stable.exe https://example.org/` to open an initial URL.
 
 Close Veyra before upgrading. Run the new installer over the same installation. Uninstall through Windows Settings → Apps. The installer leaves the browser profile and default-browser choice alone. New profiles use `%LOCALAPPDATA%\Veyra Browser\WebView2`. When this folder is absent, existing `Veyra Browser Alpha\WebView2` profiles are reused in place. Avoid simultaneous instances sharing one profile.
 
-## Beta features and limits
+## Browser features and limits
 
 Native Win32 tabs and navigation, light, dark, Veyra and system themes, optional session recovery, a customizable new tab page and local search suggestions, bookmark folders, downloads, site permissions and supported unpacked extensions. Private windows and the task manager remain unavailable. Ctrl+H lists imported visits only. Bookmark folder nesting is unavailable.
 
@@ -24,7 +24,9 @@ Opening Settings → Данные automatically discovers local profiles and pre
 
 Downloads always ask for a destination and support filename and status filters. The installer registers HTTP, HTTPS, HTM and HTML for the current user. Choose Veyra in Windows Default apps from Advanced settings.
 
-General settings include GitHub Releases checks. Beta builds default to the Beta channel, which also includes newer stable releases. Stable excludes previews. Automatic checks run at most once per 24 hours and can be disabled. You can check manually, defer for a day or skip a version. Downloads require a click and installation requires separate confirmation. Save work before closing. A one-time session restore uses the usual URL privacy filters and cannot restore unsaved forms or running transfers.
+General settings include GitHub Releases checks. New profiles use Stable. Existing channel preferences are retained. Beta also includes stable releases. Stable excludes previews. A versioned standalone EXE can be saved without launching it. Automatic checks run daily with retry after failures. The toolbar indicator and automatic checks have separate switches. You can check manually, defer for a day or skip a version. Downloads require a click and installation requires separate confirmation. Save work before closing. A one-time session restore uses the usual URL privacy filters and cannot restore unsaved forms or running transfers.
+
+Advanced settings control the startup check for HTTP and HTTPS defaults. The prompt opens Windows Default apps. Choosing “Не сейчас” dismisses it for this run, and “Больше не показывать” disables the check.
 
 Enable session restoration under Settings → Основные. Главная previews changes immediately and saves automatically after 250 ms of inactivity. Enter or leaving the numeric field commits clock size or dimming. Under Поиск, choose a provider or enter an HTTPS template containing one `%s` after the host. Local suggestions are opt-in. Use the arrow keys to select, Enter to open, Escape to dismiss and Shift+Delete to remove a recent suggestion. Clear imported visits from the privacy page.
 
@@ -45,7 +47,7 @@ Enable session restoration under Settings → Основные. Главная p
 | Open a bookmark in a new tab | Middle-click it |
 | Theme, search, folder, permissions and clearing | Main menu → Settings |
 
-Choose a new local filename in Save As. Existing files are protected. Resume depends on the server and runtime. Reopening a closed tab restores its URL and position only. Install only trusted unpacked extensions. WebView2 implements a subset of extension APIs.
+Downloads use your chosen local folder or Windows Downloads. Name conflicts receive numbered suffixes. Enable the prompt in Downloads settings to choose a new local filename each time. Resume depends on the server and runtime. Reopening a closed tab restores its URL and position only. Install only trusted unpacked extensions. WebView2 implements a subset of extension APIs.
 
 ## Privacy and release notes
 

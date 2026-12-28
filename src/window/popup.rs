@@ -118,6 +118,9 @@ pub fn step(down: bool) {
     tick(WINDOW.get());
 }
 fn show(owner: HWND, rows: Vec<Row>, main: bool) -> Result<()> {
+    show_at(owner, rows, main, None)
+}
+fn show_at(owner: HWND, rows: Vec<Row>, main: bool, folder: Option<usize>) -> Result<()> {
     close();
     if rows.is_empty() {
         return Ok(());
@@ -143,7 +146,26 @@ fn show(owner: HWND, rows: Vec<Row>, main: bool) -> Result<()> {
             }
             REGISTERED.set(true)
         }
-        if suggest {
+        if let Some(i) = folder {
+            let layout = chrome::layout(owner);
+            let bounds = layout
+                .bar
+                .iter()
+                .find(|(b, _)| *b == crate::ui::layout::Button::Folder(i))
+                .or_else(|| {
+                    layout
+                        .bar
+                        .iter()
+                        .find(|(b, _)| *b == crate::ui::layout::Button::Overflow)
+                });
+            if let Some((_, r)) = bounds {
+                anchor.x = px(r.left);
+                anchor.y = px(r.bottom);
+                let _ = ClientToScreen(owner, &mut anchor);
+            } else {
+                GetCursorPos(&mut anchor)?;
+            }
+        } else if suggest {
             anchor.x = px(chrome::layout(owner).address.left);
             anchor.y = px(HEADER);
             let _ = ClientToScreen(owner, &mut anchor);
@@ -163,7 +185,20 @@ fn show(owner: HWND, rows: Vec<Row>, main: bool) -> Result<()> {
             &mut monitor,
         )
         .ok()?;
-        let work = monitor.rcWork;
+        let mut work = monitor.rcWork;
+        if folder.is_some() {
+            let mut client = frame::client(owner);
+            let mut origin = POINT::default();
+            let _ = ClientToScreen(owner, &mut origin);
+            client.right += origin.x;
+            client.bottom += origin.y;
+            work.left = work.left.max(origin.x);
+            work.right = work.right.min(client.right);
+            work.bottom = work.bottom.min(client.bottom);
+            let one = px(2. * MENU_PAD + MENU_ROW);
+            work.top = work.top.max(anchor.y.min(work.bottom - one));
+            work.bottom = work.bottom.min(work.top + px(400.));
+        }
         let count = rows.len().min(
             (((work.bottom - work.top) as f32 * BASE_DPI / dpi as f32 - 2. * MENU_PAD) / MENU_ROW)
                 .max(1.) as usize,
@@ -195,12 +230,13 @@ fn show(owner: HWND, rows: Vec<Row>, main: bool) -> Result<()> {
             Some(instance),
             None,
         )?;
-        let corner = if rows.iter().all(|r| {
-            matches!(
-                r.action,
-                Action::Visit(_) | Action::Group(_) | Action::Library
-            )
-        }) {
+        let corner = if folder.is_some()
+            || rows.iter().all(|r| {
+                matches!(
+                    r.action,
+                    Action::Visit(_) | Action::Group(_) | Action::Library
+                )
+            }) {
             radius::PANEL
         } else {
             radius::MENU
@@ -433,4 +469,41 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         _ => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
     }
     LRESULT(0)
+}
+
+#[cfg(test)]
+pub(crate) fn test_folder(owner: HWND, empty: bool) -> Result<()> {
+    let index = crate::settings::read(|p| p.groups.iter().position(|g| g == "QA").unwrap());
+    let layout = chrome::layout(owner);
+    let r = layout
+        .bar
+        .iter()
+        .find(|(b, _)| *b == crate::ui::layout::Button::Folder(index))
+        .unwrap()
+        .1;
+    let x = ((r.left + r.right) * 0.5 * layout.scale) as isize;
+    let y = ((r.top + r.bottom) * 0.5 * layout.scale) as isize;
+    for msg in [WM_LBUTTONDOWN, WM_LBUTTONUP] {
+        chrome::mouse(owner, msg, LPARAM((y << 16) | x))?;
+    }
+    MENU.with_borrow(|slot| {
+        let menu = slot.as_ref().unwrap();
+        assert_eq!(menu.rows.len(), 1);
+        assert_eq!(
+            String::from_utf16_lossy(&menu.rows[0].text),
+            if empty {
+                "Нет закладок"
+            } else {
+                "Redirect"
+            }
+        );
+        assert_eq!(menu.rows[0].enabled, !empty);
+    });
+    let keys: &[usize] = if empty { &[27] } else { &[40, 13] };
+    for key in keys {
+        unsafe {
+            PostMessageW(Some(WINDOW.get()), WM_KEYDOWN, WPARAM(*key), LPARAM(0))?;
+        }
+    }
+    Ok(())
 }

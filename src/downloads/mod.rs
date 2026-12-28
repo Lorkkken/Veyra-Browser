@@ -51,9 +51,11 @@ pub struct Entry {
     pub live: Option<Live>,
     sample: (Instant, u64),
     speed: u64,
+    failure: Option<&'static str>,
 }
 
 pub struct Live {
+    pub staging: Option<paths::Staging>,
     pub operation: Operation,
     // Removing the callbacks precedes releasing the originating controller.
     pub _subscription: Subscription,
@@ -71,6 +73,7 @@ impl Entry {
             live,
             sample: (Instant::now(), 0),
             speed: 0,
+            failure: None,
         }
     }
 
@@ -100,6 +103,7 @@ impl Entry {
         }
         live.resumable = snapshot.resumable;
         live.may_retry = snapshot.may_retry;
+        self.failure = snapshot.failure;
         self.record.status = status;
         self.record.received = snapshot.received;
         self.record.total = snapshot.total;
@@ -244,7 +248,7 @@ impl Manager {
                     .unwrap_or_default()
                     .to_string_lossy();
                 serde_json::json!({
-                    "id":record.id.to_string(),"name":name,"status":record.status,
+                    "id":record.id.to_string(),"name":name,"status":record.status,"failure":entry.failure,
                     "received":record.received,"total":record.total,"started":record.started,
                     "speed":entry.speed,"eta":entry.eta(),
                     "pause":record.status==Status::Downloading && entry.live.is_some(),

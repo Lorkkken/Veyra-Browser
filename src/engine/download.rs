@@ -18,6 +18,18 @@ impl Request {
         read_path(|value| unsafe { self.args.ResultFilePath(value) })
     }
 
+    pub fn size(&self) -> Option<u64> {
+        let mut size = -1;
+        unsafe {
+            self.args
+                .DownloadOperation()
+                .ok()?
+                .TotalBytesToReceive(&mut size)
+                .ok()?;
+        }
+        size.try_into().ok()
+    }
+
     pub fn accept(mut self, path: &Path) -> Result<Operation> {
         let operation = unsafe {
             self.args
@@ -124,6 +136,7 @@ pub enum State {
 }
 
 pub struct Snapshot {
+    pub failure: Option<&'static str>,
     pub state: State,
     pub total: Option<u64>,
     pub received: u64,
@@ -186,12 +199,22 @@ impl Operation {
             self.0.TotalBytesToReceive(&mut total)?;
             self.0.BytesReceived(&mut received)?;
             let mut may_retry = false;
+            let mut failure = None;
             let state = match state {
                 COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED => State::Complete,
                 COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS => State::Transferring,
                 _ => {
                     let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE;
                     self.0.InterruptReason(&mut reason)?;
+                    failure = match reason {
+                        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE => {
+                            Some("Недостаточно места в папке загрузок.")
+                        }
+                        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_ACCESS_DENIED => {
+                            Some("Нет доступа к файлу загрузки.")
+                        }
+                        _ => None,
+                    };
                     self.0.CanResume(&mut can_resume)?;
                     may_retry = matches!(
                         reason,
@@ -207,6 +230,7 @@ impl Operation {
                 }
             };
             Ok(Snapshot {
+                failure,
                 state,
                 total: u64::try_from(total).ok(),
                 received: received.max(0) as u64,

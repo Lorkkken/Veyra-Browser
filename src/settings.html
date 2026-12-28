@@ -39,9 +39,11 @@
     <option value="Stable">Стабильные версии (Stable)</option>
     <option value="Beta">Бета-версии (Beta / Pre-release)</option>
   </select></label>
-  <label class="row">Автоматическая проверка<input id="update-auto" type="checkbox"></label>
-  <p>Проверять GitHub Releases не чаще одного раза в 24 часа. Скачивание и установка требуют вашего согласия.</p>
+  <label class="row">Автоматически проверять обновления<input id="update-auto" type="checkbox"></label>
+  <label class="row">Показывать доступные обновления на панели инструментов<input id="update-notify" type="checkbox"></label>
+  <p>Проверять GitHub Releases раз в сутки. При сбое браузер повторит попытку позже. Скачивание и установка требуют вашего согласия.</p>
   <div class="row">Последняя доступная версия<strong id="update-version">—</strong></div>
+  <div class="row">Последняя успешная проверка<span id="update-time">—</span></div>
   <div class="row"><span id="update-status" role="status"></span><button id="update-check">Проверить обновления</button></div>
   <div id="update-offer" hidden>
     <h3>Что нового</h3><p id="update-notes" dir="auto"></p>
@@ -139,11 +141,12 @@
 <section class="panel" id="downloads" hidden>
 <article>
   <h2>Папка загрузок</h2>
-  <p>Диалог сохранения откроется в этой папке, если она доступна.</p>
+  <p>Если папка не выбрана, файлы сохраняются в системную папку «Загрузки».</p>
   <div class="row"><span id="folder" class="grow"></span><button id="choose"><svg aria-hidden="true"><use href="#lucide-folder"/></svg>Выбрать папку</button><button id="reset">Сбросить</button></div>
+  <label class="row">Всегда спрашивать, куда сохранять файлы<input id="askDownload" type="checkbox"></label>
 </article>
 </section>
-<section class="panel" id="advanced" hidden><article><h2>Браузер по умолчанию</h2><p>Регистрация выполняется установщиком Veyra.</p><p id="defaultStatus"></p><button id="sysDefault">Открыть выбор приложений Windows</button><button id="sysRefresh">Обновить статус</button></article></section>
+<section class="panel" id="advanced" hidden><article><h2>Браузер по умолчанию</h2><p>Регистрация выполняется установщиком Veyra.</p><label class="row">Проверять, является ли Veyra браузером по умолчанию при запуске<input id="checkDefault" type="checkbox"></label><p id="defaultStatus" role="status"></p><div class="links"><button id="sysDefault">Открыть выбор приложений Windows</button><button id="sysRefresh">Обновить статус</button></div></article></section>
 <template id="pending"><article class="pending"><svg aria-hidden="true"><use href="#lucide-circle-help"/></svg>Функция будет реализована на следующем этапе</article></template>
 </main>
 </div>
@@ -156,7 +159,7 @@
 <p id="description" lang="en"></p>
 <dl>
 <dt>Версия</dt><dd id="version"></dd>
-<dt>Канал выпуска</dt><dd>Beta</dd>
+<dt>Канал выпуска</dt><dd>Stable</dd>
 <dt>Автор и издатель</dt><dd id="author"></dd>
 <dt>Архитектура</dt><dd>x64 (x86_64)</dd>
 <dt>Microsoft WebView2</dt><dd id="engine"></dd>
@@ -206,7 +209,13 @@
 <article>
 <form id="newGroup"><input id="groupName" maxlength="64" required placeholder="Название папки"><button>Создать папку</button>
 <button type="button" id="toggleBar"></button></form>
-<div id="groups" class="row"></div>
+<div id="groups" aria-label="Папки"></div>
+<div id="groupMenu" popover><button id="renameGroup">Переименовать</button><button id="deleteGroup">Удалить папку</button></div>
+<dialog id="groupDialog" aria-labelledby="groupHeading">
+<h2 id="groupHeading"></h2>
+<form method="dialog"><input id="groupTitle" aria-label="Название папки" required maxlength="256">
+<p id="groupNotice"></p><button value="cancel" formnovalidate>Отмена</button><button class="primary" value="ok"></button></form>
+</dialog>
 <h2 id="editor">Новая закладка</h2>
 <form id="edit">
 <input id="name" maxlength="512" placeholder="Название" aria-label="Название закладки">
@@ -303,6 +312,8 @@ el('mode').onchange=e=>send('Theme',{mode:e.target.value});
 @customize-script@
 function updateCommand(command){send('Update',{command})}
 el('update-channel').onchange=e=>updateCommand({Channel:e.target.value});
+el('update-notify').onchange=e=>updateCommand({Notify:e.target.checked});
+el('checkDefault').onchange=e=>send('CheckDefault',{enabled:e.target.checked});
 el('update-auto').onchange=e=>updateCommand({Automatic:e.target.checked});
 for(const command of ['Check','Install','Later','Skip']){
   el('update-'+command.toLowerCase()).onclick=()=>updateCommand(command);
@@ -310,10 +321,14 @@ for(const command of ['Check','Install','Later','Skip']){
 function showUpdates(u){
   el('update-current').textContent=u.current||'Не определена';
   el('update-channel').value=u.channel;
+  el('update-notify').checked=u.notify;
   el('update-auto').checked=u.automatic;
-  el('update-version').textContent=u.version||'—';
+  el('update-version').textContent=u.latest||'—';
+  el('update-time').textContent=u.successful?new Date(u.successful*1000).toLocaleString('ru-RU'):'—';
   el('update-status').textContent=u.status;
   el('update-offer').hidden=!u.version;
+  el('update-install').textContent=u.standalone?'Скачать EXE без установки':'Скачать и установить';
+  el('update-offer').querySelector('h3').textContent='Что нового в '+(u.version||'');
   el('update-notes').textContent=u.notes||'Описание релиза отсутствует.';
   el('update-log').hidden=!u.diagnostics.length;
   el('update-log').querySelector('p').textContent=u.diagnostics.join('\n');
@@ -325,6 +340,7 @@ function showUpdates(u){
 el('sysDefault').onclick=()=>send('DefaultBrowser',{open:true});
 el('sysRefresh').onclick=()=>send('DefaultBrowser',{open:false});
 document.querySelector('[aria-controls="advanced"]').addEventListener('click',()=>el('sysRefresh').click());
+el('askDownload').onchange=e=>send('AskDownload',{enabled:e.target.checked});
 el('choose').onclick=()=>send('Folder');
 el('reset').onclick=()=>send('Reset');
 el('install').onclick=()=>send('Install');
@@ -339,6 +355,46 @@ submit('rule',()=>send('Permission',{origin:el('origin').value,kind:el('kind').v
 let old=null,pending=null,items=[];
 el('toggleBar').onclick=()=>send('Bar');
 submit('newGroup',()=>send('Group',{name:el('groupName').value}));
+function groupRow(name){
+  const line=node('div',''), label=node('span',name), menu=el('groupMenu');
+  label.title=name;
+  const more=button('',()=>openMenu());
+  more.setAttribute('aria-label','Действия с папкой «'+name+'»');
+  more.innerHTML='<svg aria-hidden="true"><use href="#lucide-ellipsis"/></svg>';
+  line.innerHTML='<svg aria-hidden="true"><use href="#lucide-folder"/></svg>';
+  line.append(label,more);
+  line.oncontextmenu=e=>{e.preventDefault();openMenu()};
+  function openMenu(){
+    if(menu.matches(':popover-open'))menu.hidePopover();
+    menu.showPopover();
+    const r=more.getBoundingClientRect();
+    menu.style.left=Math.max(4,Math.min(document.documentElement.clientWidth-4,r.right)-menu.offsetWidth)+'px';
+    menu.style.top=Math.max(4,Math.min(innerHeight-4-menu.offsetHeight,r.bottom+menu.offsetHeight+4<=innerHeight?r.bottom:r.top-menu.offsetHeight))+'px';
+    el('renameGroup').focus({preventScroll:true});
+    el('renameGroup').onclick=()=>modify(false);
+    el('deleteGroup').onclick=()=>modify(true);
+  }
+  function modify(remove){
+    menu.hidePopover();
+    const dialog=el('groupDialog'), input=el('groupTitle'), notice=el('groupNotice');
+    el('groupHeading').textContent=remove?'Удалить папку?':'Переименовать папку';
+    input.hidden=input.disabled=remove;
+    input.value=name;
+    notice.hidden=!remove;
+    notice.textContent='Закладки из папки «'+name+'» останутся на панели закладок.';
+    dialog.querySelector('.primary').textContent=remove?'Удалить':'Сохранить';
+    dialog.returnValue='';
+    dialog.onclose=()=>{
+      more.focus();
+      if(dialog.returnValue!=='ok')return;
+      if(remove)send('RemoveGroup',{name});
+      else send('RenameGroup',{old:name,name:input.value});
+    };
+    dialog.showModal();
+    if(!remove)input.select();
+  }
+  return line;
+}
 function editItem({title,url,group}){
   old=url;pending=null;el('name').value=title;el('url').value=url;el('group').value=group;VeyraControls.sync();
   el('editor').textContent='Изменить закладку';el('name').focus();
@@ -360,6 +416,8 @@ function bookmark(item,index){
     dialog.onclose=()=>{if(dialog.returnValue==='delete') send('Edit',{old:url})};
     dialog.showModal();
   }));
+  link.title=title;
+  card.querySelector('small').title=url;
   card.draggable=true;
   card.ondragstart=e=>e.dataTransfer.setData('application/x-veyra-bookmark',String(index));
   card.ondragover=e=>{if(e.dataTransfer.types.includes('application/x-veyra-bookmark'))e.preventDefault()};
@@ -390,6 +448,11 @@ bridge.addEventListener('message',({data})=>{
   if(data.visitPage)showVisits(data.visitPage);
   if(data.prefs?.visitPage)showVisits(data.prefs.visitPage);
   if(data.importState)showImport(data.importState);
+  if(data.showUpdates){
+    document.querySelector('[aria-controls="basic"]').click();
+    el('updates').scrollIntoView({block:'start'});
+    el('update-check').focus({preventScroll:true});
+  }
   if(data.defaultStatus)el('defaultStatus').textContent=data.defaultStatus;
   if(data.updates) showUpdates(data.updates);
   if(data.prefs){
@@ -402,6 +465,8 @@ bridge.addEventListener('message',({data})=>{
       for(const radio of el('mode').querySelectorAll('input'))radio.checked=radio.value===mode;
       syncSettings(data.prefs);
       showUpdates(data.prefs.updates);
+      el('checkDefault').checked=data.prefs.checkDefault;
+      el('askDownload').checked=data.prefs.askDownload;
       el('folder').textContent=folder||'Системная папка';
     }
     if(!el('bookmarks').hidden){
@@ -412,7 +477,7 @@ bridge.addEventListener('message',({data})=>{
       if(groups.includes(chosen))el('group').value=chosen;
       if(groups.includes(el('groupName').value.trim()))el('newGroup').reset();
       el('toggleBar').textContent=hidden?'Показать панель':'Скрыть панель';
-      el('groups').replaceChildren(...groups.map(g=>button('Удалить папку «'+g+'»',()=>send('RemoveGroup',{name:g}))));
+      el('groups').replaceChildren(...groups.map(groupRow));
       list('saved',bookmarks,bookmark,'Нажмите звёздочку в адресной строке, чтобы добавить закладку.');
       if(pending&&bookmarks.some(b=>b.url===pending))el('edit').reset();
     }

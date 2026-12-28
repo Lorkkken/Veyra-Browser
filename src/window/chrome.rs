@@ -48,6 +48,7 @@ pub fn theme(hwnd: HWND, mode: Mode) {
     super::pages::update_theme(scheme);
     super::preferences::refresh();
     super::download_ui::publish();
+    super::download_ui::refresh_theme();
     super::popup::refresh();
 }
 
@@ -319,6 +320,13 @@ fn activate(hwnd: HWND, button: Button) -> Result<()> {
         Extensions => super::pages::open(hwnd, usize::MAX, crate::settings::EXTENSIONS.into()),
         Privacy => super::pages::open(hwnd, usize::MAX, crate::settings::PRIVACY.into()),
         Downloads => super::download_ui::toggle(hwnd),
+        Update => super::preferences::updates(hwnd),
+        SetDefault => super::default_prompt::open(hwnd),
+        Never => super::default_prompt::enable(hwnd, false),
+        NotNow => {
+            super::default_prompt::later(hwnd);
+            Ok(())
+        }
         NewTab => super::pages::new_tab(hwnd),
         Back => execute(Command::Back),
         Forward => execute(Command::Forward),

@@ -17,6 +17,10 @@ pub enum Button {
     Privacy,
     Star,
     Downloads,
+    Update,
+    SetDefault,
+    NotNow,
+    Never,
     Mark(usize),
     Folder(usize),
     Overflow,
@@ -47,6 +51,7 @@ pub struct Layout {
     pub address: Rect,
     pub buttons: [(Button, Rect); 13],
     pub bar: Vec<(Button, Rect)>,
+    pub notices: Vec<(Button, Rect)>,
 }
 
 impl Layout {
@@ -113,9 +118,64 @@ impl Layout {
             address,
             buttons,
             bar: Vec::new(),
+            notices: Vec::new(),
         }
     }
 
+    pub fn prompt_height(width: f32) -> f32 {
+        if width >= PROMPT_WIDE {
+            PROMPT_HEIGHT
+        } else {
+            PROMPT_STACKED
+        }
+    }
+    pub fn notices(&mut self, update: bool, prompt: bool) {
+        if update {
+            let width = if self.address.right - self.address.left >= UPDATE_WIDTH + 320. {
+                UPDATE_WIDTH
+            } else {
+                2. * UPDATE_PADDING + L
+            };
+            let right = self.address.right + ADDRESS_MARGIN;
+            self.address.right -= width + TOOL_GAP;
+            let star = &mut self
+                .buttons
+                .iter_mut()
+                .find(|(b, _)| *b == Button::Star)
+                .unwrap()
+                .1;
+            star.left -= width + TOOL_GAP;
+            star.right -= width + TOOL_GAP;
+            self.notices.push((
+                Button::Update,
+                rect(
+                    right - width - TOOL_GAP,
+                    STRIP + (TOOLBAR - XXL) / 2.,
+                    width,
+                    XXL,
+                ),
+            ));
+        }
+        if prompt {
+            let top = HEADER + if self.bar.is_empty() { 0. } else { BAR };
+            let y = top
+                + if self.width >= PROMPT_WIDE {
+                    L
+                } else {
+                    PROMPT_STACKED - XXL - M
+                };
+            let mut end = self.width - L;
+            for (button, width) in [
+                (Button::Never, 164.),
+                (Button::NotNow, 96.),
+                (Button::SetDefault, 184.),
+            ] {
+                self.notices
+                    .push((button, rect(end - width, y, width, XXL)));
+                end -= width + S;
+            }
+        }
+    }
     pub fn address_text(&self) -> Rect {
         Rect {
             left: self.address.left + M + ADDRESS_ICON + S,
@@ -188,6 +248,7 @@ impl Layout {
     pub fn hit_controls(&self, x: f32, y: f32, new_tab_x: f32) -> Option<Button> {
         self.buttons
             .iter()
+            .chain(&self.notices)
             .chain(&self.bar)
             .find(|(button, r)| {
                 let r = if *button == Button::NewTab {
@@ -291,6 +352,42 @@ mod tests {
                     }
                 }
                 assert_eq!(layout.hit(0, pixels(HEADER, dpi)), None);
+            }
+        }
+    }
+}
+
+#[test]
+fn notices_fit_and_hit() {
+    for dpi in [96, 120, 144, 168, 192] {
+        for width in [540., 760., 1000., 1200.] {
+            let mut l = Layout::new(pixels(width, dpi), dpi, 1, 0);
+            l.notices(true, true);
+            assert!(l.address_text().right > l.address_text().left);
+            for (index, &(button, b)) in l.notices.iter().enumerate() {
+                assert!(b.left >= 0. && b.right <= l.width && b.bottom - b.top == 32.);
+                assert_eq!(
+                    l.hit(
+                        pixels((b.left + b.right) / 2., dpi),
+                        pixels((b.top + b.bottom) / 2., dpi)
+                    ),
+                    Some(button)
+                );
+                if button == Button::Update {
+                    assert!(b.left > l.address.right);
+                    assert_eq!(
+                        b.right - b.left,
+                        if width == 540. { 36. } else { UPDATE_WIDTH }
+                    );
+                }
+                for &(_, r) in l.buttons.iter().chain(&l.notices[index + 1..]) {
+                    assert!(
+                        r.right <= b.left
+                            || r.left >= b.right
+                            || r.bottom <= b.top
+                            || r.top >= b.bottom
+                    );
+                }
             }
         }
     }

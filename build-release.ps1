@@ -73,18 +73,21 @@ try {
         }
     }
     $dist = New-Item -ItemType Directory -Force -Path 'dist'
-    Copy-Item -LiteralPath $binary -Destination 'dist/Veyra.exe' -Force
+    $name = "Veyra-v.$version-stable"
+    $portable = "$name.exe"
+    $installer = "$name-Setup.exe"
+    Copy-Item -LiteralPath $binary -Destination (Join-Path $dist.FullName $portable) -Force
     Copy-Item -LiteralPath $docs -Destination $dist.FullName -Force
     Copy-Item -LiteralPath $rustNotice -Destination 'dist/RUST-LIBRARY.html' -Force
     & $iscc /Qp 'packaging/veyra.iss'
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE." }
-    Assert-ReleaseFile 'dist/Veyra_Setup.exe'
-    $setup = (Get-Item 'dist/Veyra_Setup.exe').VersionInfo
+    Assert-ReleaseFile (Join-Path $dist.FullName $installer)
+    $setup = (Get-Item (Join-Path $dist.FullName $installer)).VersionInfo
     # ISCC pads fixed-width VERSIONINFO strings with spaces.
     if ($setup.ProductVersion.TrimEnd() -ne $version -or $setup.CompanyName.TrimEnd() -ne $info.CompanyName) {
         throw 'Installer and application versions or publishers differ.'
     }
-    $sums = foreach ($name in 'Veyra.exe','Veyra_Setup.exe') {
+    $sums = foreach ($name in $portable,$installer) {
         $item = Get-Item -LiteralPath (Join-Path $dist.FullName $name)
         $hash = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash
         Write-Host "$name  $($item.Length) bytes  SHA-256 $hash"

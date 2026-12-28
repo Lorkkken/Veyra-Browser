@@ -1,5 +1,6 @@
 mod bookmarks;
 mod menu;
+mod notices;
 use super::{
     State,
     layout::{Button, rect},
@@ -439,6 +440,8 @@ impl Renderer {
         unsafe {
             self.target.BindDC(dc, &area)?;
             self.target.SetDpi(dpi as f32, dpi as f32);
+            self.target
+                .SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
             self.target.BeginDraw();
             self.target.Clear(Some(&rgb(colors.background)));
         }
@@ -555,7 +558,7 @@ impl Renderer {
                 );
             }
             let color = match button {
-                Downloads => mix(colors.icon, colors.primary, self.motion.completion.value),
+                Downloads => mix(colors.icon, colors.primary, self.motion.pulse),
                 Star if starred => colors.primary,
                 Close if hover > 0. => theme::ON_CLOSE,
                 _ if !enabled => colors.disabled,
@@ -603,8 +606,87 @@ impl Renderer {
             if button == Downloads && self.motion.progress_alpha.value > 0. {
                 self.download_ring(bounds, &colors);
             }
-            self.icon(icon, bounds, ICON, color);
+            let size = if button == Downloads {
+                ICON * (1. + 0.12 * self.motion.pulse)
+            } else {
+                ICON
+            };
+            if button == Downloads {
+                let (bounds, size) = download_geometry(bounds, size, layout.scale);
+                self.icon(icon, bounds, size, color);
+            } else {
+                self.icon(icon, bounds, size, color);
+            }
         }
+        self.notices(state, &layout, &colors);
         unsafe { self.target.EndDraw(None, None) }
     }
+}
+
+// Align the center stroke of the original 24-unit Lucide path to pixel centers
+// for odd physical stroke widths and pixel edges for even widths.
+fn download_geometry(mut bounds: Rect, size: f32, scale: f32) -> (Rect, f32) {
+    let phase = ((ICON_STROKE * scale).round() % 2.) * 0.5;
+    let align = |center: f32| ((center * scale - phase).round() + phase) / scale - center;
+    let x = align((bounds.left + bounds.right) * 0.5);
+    let y = align((bounds.top + bounds.bottom) * 0.5);
+    bounds.left += x;
+    bounds.right += x;
+    bounds.top += y;
+    bounds.bottom += y;
+    // Apply the same base scale throughout the pulse to avoid endpoint jumps.
+    (bounds, (ICON * scale).round() / scale * (size / ICON))
+}
+
+#[test]
+fn download_icon_direct2d_coverage() -> Result<()> {
+    use windows::Win32::Graphics::Gdi::*;
+    let _apartment = crate::app::Apartment::init()?;
+    let renderer = Renderer::new(theme::Scheme::Dark)?;
+    for dpi in [96, 120, 144, 168, 192] {
+        let scale = dpi as f32 / BASE_DPI;
+        let side = (32. * scale) as i32;
+        // Top-down 32-bit test surface. D2D is finished before reading the pixels.
+        unsafe {
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: side,
+                    biHeight: -side,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut ptr = std::ptr::null_mut();
+            let bmp = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut ptr, None, 0)?;
+            let dc = CreateCompatibleDC(None);
+            let old = SelectObject(dc, bmp.into());
+            renderer.target.BindDC(
+                dc,
+                &RECT {
+                    left: 0,
+                    top: 0,
+                    right: side,
+                    bottom: side,
+                },
+            )?;
+            renderer.target.SetDpi(dpi as f32, dpi as f32);
+            renderer.target.BeginDraw();
+            renderer.target.Clear(Some(&rgb(0)));
+            let (bounds, size) = download_geometry(rect(0., 0., 32., 32.), ICON, scale);
+            renderer.icon(Icon::Download, bounds, size, 0xffffff);
+            renderer.target.EndDraw(None, None)?;
+            let data = std::slice::from_raw_parts(ptr.cast::<u32>(), (side * side) as usize);
+            let partial = data.iter().filter(|v| matches!(**v & 255, 1..=254)).count();
+            let bright = data.iter().filter(|v| **v & 255 > 150).count();
+            SelectObject(dc, old);
+            let _ = DeleteObject(bmp.into());
+            let _ = DeleteDC(dc);
+            assert!(partial > 15 && bright > 10, "missing coverage at {dpi} dpi");
+        }
+    }
+    Ok(())
 }

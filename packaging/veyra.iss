@@ -1,15 +1,17 @@
 #define AppName "Veyra Browser"
 #define AppExeName "Veyra.exe"
 #define AppPublisher "Lorkken"
-#define AppVersion "0.1.0-beta"
-#define FileVersion "0.1.0.0"
+#define AppVersion "0.1.5"
+#define DisplayVersion "v." + AppVersion + "-stable"
+#define ReleaseName "Veyra-" + DisplayVersion
+#define FileVersion "0.1.5.0"
 
 [Setup]
 ; Keep this ID stable for all per-user upgrades.
 AppId={{d879ef42-c8b9-4744-9981-67ccd67f924d}
 AppName={#AppName}
 AppVersion={#AppVersion}
-AppVerName={#AppName} {#AppVersion}
+AppVerName={#AppName} {#DisplayVersion}
 AppPublisher={#AppPublisher}
 AppCopyright=Copyright © 2026 {#AppPublisher}
 VersionInfoVersion={#FileVersion}
@@ -27,16 +29,16 @@ SetupArchitecture=x64
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
 PrivilegesRequired=lowest
-DefaultDirName={localappdata}\Programs\{#AppName}
+DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
-DisableDirPage=auto
+DisableDirPage=no
 DisableProgramGroupPage=yes
 DisableWelcomePage=no
 UsePreviousAppDir=yes
 UsePreviousGroup=yes
 UsePreviousTasks=yes
 UninstallDisplayIcon={app}\{#AppExeName}
-UninstallDisplayName={#AppName} {#AppVersion}
+UninstallDisplayName={#AppName} {#DisplayVersion}
 Uninstallable=yes
 WizardStyle=modern
 SetupIconFile=..\assets\icons\veyra.ico
@@ -46,7 +48,7 @@ WizardSmallImageFile=..\assets\icons\veyra-48.png
 WizardImageStretch=no
 #endif
 OutputDir=..\dist
-OutputBaseFilename=Veyra_Setup
+OutputBaseFilename={#ReleaseName}-Setup
 Compression=lzma2/normal
 SolidCompression=yes
 CloseApplications=yes
@@ -66,7 +68,7 @@ russian.OpenFailed=Не удалось открыть официальную с�
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "..\dist\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\{#ReleaseName}.exe"; DestDir: "{app}"; DestName: "{#AppExeName}"; Flags: ignoreversion
 Source: "..\dist\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\RUST-LIBRARY.html"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\README.md"; DestDir: "{app}"; Flags: ignoreversion

@@ -3,7 +3,7 @@ use std::{cell::Cell, rc::Rc};
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, DocumentTitleChangedEventHandler,
     FaviconChangedEventHandler, GetFaviconCompletedHandler, Microsoft::Web::WebView2::Win32::*,
-    take_pwstr,
+    NavigationCompletedEventHandler, take_pwstr,
 };
 use windows::{
     Win32::{Graphics::Imaging::*, System::Com::*},
@@ -70,31 +70,46 @@ impl Engine {
             if let Ok(view) = self.view.cast::<ICoreWebView2_15>() {
                 let revision = Rc::new(Cell::new(0u64));
                 let icon = Rc::new(icon);
+                let fetch = Rc::new(move |sender: ICoreWebView2| -> Result<()> {
+                    let source = super::start_page::source_url(&sender)?;
+                    let current = revision.get().wrapping_add(1);
+                    revision.set(current);
+                    let revision = revision.clone();
+                    let icon = icon.clone();
+                    sender.cast::<ICoreWebView2_15>()?.GetFavicon(
+                        COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG,
+                        &GetFaviconCompletedHandler::create(Box::new(move |status, stream| {
+                            if status.is_ok()
+                                && revision.get() == current
+                                && super::start_page::source_url(&sender)
+                                    .is_ok_and(|url| url == source)
+                                && let Some(data) = stream.and_then(|s| decode(s).ok())
+                            {
+                                icon(Some(data));
+                            }
+                            Ok(())
+                        })),
+                    )
+                });
+                let changed = fetch.clone();
                 view.add_FaviconChanged(
                     &FaviconChangedEventHandler::create(Box::new(move |sender, _| {
-                        let icon = icon.clone();
-                        let revision = revision.clone();
-                        let current = revision.get().wrapping_add(1);
-                        revision.set(current);
-                        icon(None);
                         if let Some(sender) = sender {
-                            let source = super::start_page::source_url(&sender)?;
-                            let current_view = sender.clone();
-                            sender.cast::<ICoreWebView2_15>()?.GetFavicon(
-                                COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG,
-                                &GetFaviconCompletedHandler::create(Box::new(
-                                    move |status, stream| {
-                                        if status.is_ok()
-                                            && revision.get() == current
-                                            && super::start_page::source_url(&current_view)
-                                                .is_ok_and(|url| url == source)
-                                        {
-                                            icon(stream.and_then(|s| decode(s).ok()));
-                                        }
-                                        Ok(())
-                                    },
-                                )),
-                            )?;
+                            changed(sender)?;
+                        }
+                        Ok(())
+                    })),
+                    &mut token,
+                )?;
+                // Cached navigations do not necessarily raise FaviconChanged.
+                self.view.add_NavigationCompleted(
+                    &NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
+                        let mut success = windows::core::BOOL::default();
+                        if let (Some(sender), Some(args)) = (sender, args) {
+                            args.IsSuccess(&mut success)?;
+                            if success.as_bool() {
+                                fetch(sender)?;
+                            }
                         }
                         Ok(())
                     })),

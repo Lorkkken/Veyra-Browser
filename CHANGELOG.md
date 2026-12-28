@@ -1,5 +1,20 @@
 # Changelog
 
+## v.0.1.5-stable — Veyra Browser
+
+Stable · Lorkken · Windows 10/11 x64
+
+- Fix folder menu spacing and focus, align the download SVG and composite a single antialiased panel edge.
+- Query Windows defaults asynchronously at startup with optional session or persistent dismissal.
+- Schedule checks from the last successful response and add an independent persistent update indicator.
+- Always offer directory selection and produce versioned portable and installer filenames.
+
+- Replaced per-folder delete buttons with compact rows, rename and removal actions. Folder menus anchor to the bookmark bar and show an explicit empty state.
+- Refresh cached bookmark icons asynchronously after navigation, redirects and icon changes.
+- Save downloads automatically with collision protection and an optional Save As prompt. Keep the compact panel footer visible and animate the toolbar icon on start.
+- Aligned Windows default-app actions and added wrapping on narrow screens.
+- Normalize dotted v prefixes and stable suffixes, honor GitHub channel flags and report empty, failed and successful checks separately. Support verified standalone downloads alongside installers.
+
 ## 0.1.0-beta — Veyra Browser
 
 Beta · Lorkken · Windows 10/11 x64 (x86_64)
