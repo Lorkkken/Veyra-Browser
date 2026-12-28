@@ -102,5 +102,3 @@ Veyra — активно развивающийся проект с открыт
 **Developer / Разработчик:** Lorkken
 
 **Current version / Текущая версия:** 0.1.5-stable
-
-**Copyright © 2026 Lorkken**
