@@ -17,7 +17,7 @@ Veyra JSON files are plaintext. Protect the Windows account and backups. Up to 2
 
 ## Profile import
 
-Discovery is user initiated. The importer reads profile metadata, selected JSON files and SQLite backup snapshots. It does not import login databases, session cookies or saved credentials. URLs in bookmarks, visits and optional legacy Firefox tabs may contain sensitive parameters. Imported visits are stored in plaintext with Unix timestamps and participate in opt-in local suggestions. Clear browsing history to remove them. Previewing a profile does not open tabs. Applying selected tabs initiates normal web navigation.
+Opening the Data section starts local profile discovery. The selected profile is inspected automatically to preview categories and counts. JSON files and read-only SQLite backups are processed locally. SQLite may use temporary disk storage during preview and import. Only selected categories are saved after confirmation. It does not import login databases, session cookies or saved credentials. URLs in bookmarks, visits and optional legacy Firefox tabs may contain sensitive parameters. Imported visits are stored in plaintext with Unix timestamps and participate in opt-in local suggestions. Clear browsing history to remove them. Previewing a profile does not open tabs. Applying selected tabs initiates normal web navigation.
 
 ## GitHub Releases
 

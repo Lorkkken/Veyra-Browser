@@ -166,3 +166,28 @@ fn preview_partial_and_failed_transaction() {
     );
     assert!(!crate::settings::read(|p| p.hide_bar));
 }
+
+#[test]
+fn discovery_uses_custom_names_and_nonstandard_chromium_folders() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for name in ["Profile 1", "Default", "Работа"] {
+        let dir = root.join(name);
+        fs::create_dir(&dir).unwrap();
+        fs::write(
+            dir.join("Preferences"),
+            r#"{"profile":{"name":"Свой профиль"}}"#,
+        )
+        .unwrap();
+    }
+    let list = discover(root, false);
+    assert_eq!(list.len(), 3);
+    assert_eq!(list[0].0, "Свой профиль (Default)");
+    fs::write(
+        root.join("profiles.ini"),
+        "[InstallABC]\nDefault=Работа\n[Profile0]\nName=Основной\nPath=Работа",
+    )
+    .unwrap();
+    fs::write(root.join("Работа/prefs.js"), "").unwrap();
+    assert_eq!(discover(root, true)[0].0, "Основной");
+}

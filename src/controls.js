@@ -59,9 +59,10 @@ const VeyraControls=(()=>{
       this.sync();
     }
     sync(){
-      const text=this.source.selectedOptions[0]?.label||'Нет профилей';
-      this.caption.textContent=text;
+      const text=this.source.selectedOptions[0]?.label||(this.source.id==='sourceProfile'?'Нет профилей':'Выберите значение');
+      if(this.caption.textContent!==text)this.caption.textContent=text;
       this.trigger.setAttribute('aria-label',this.label+' — '+text);
+      this.trigger.title=text;
       this.trigger.disabled=this.source.disabled||!this.source.options.length;
     }
     open(){
@@ -73,6 +74,7 @@ const VeyraControls=(()=>{
         const item=element('div','v-option');
         item.id=list.id+'-'+i;
         item.dataset.index=i;
+        item.title=o.label;
         item.setAttribute('role','option');
         item.setAttribute('aria-disabled',String(o.disabled));
         item.setAttribute('aria-selected',String(o.selected));
@@ -97,7 +99,8 @@ const VeyraControls=(()=>{
         top:up?'auto':rect.bottom+4+'px',bottom:up?innerHeight-rect.top+4+'px':'auto',
         left:'0px'
       });
-      list.style.left=Math.max(8,Math.min(rect.left,width-list.offsetWidth-8))+'px';
+      const aligned=rect.left+list.offsetWidth<=width-8?rect.left:rect.right-list.offsetWidth;
+      list.style.left=Math.max(8,aligned)+'px';
     }
     highlight(i){
       const item=this.list.children[i];

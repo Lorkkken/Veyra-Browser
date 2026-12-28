@@ -2,8 +2,8 @@
 use super::*;
 use crate::{settings, window};
 use std::fs;
-use windows::Win32::Foundation::{WPARAM,LPARAM};
 use webview2_com::{ExecuteScriptCompletedHandler, WebMessageReceivedEventHandler};
+use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 thread_local! {static TEST:Cell<bool>=const{Cell::new(false)};}
@@ -11,7 +11,7 @@ pub(super) fn attach(engine: &Engine) -> Result<()> {
     if !TEST.get() {
         return Ok(());
     }
-    eprintln!("attaching settings test");
+
     let controller = engine.controller.cast::<ICoreWebView2Controller3>()?;
     unsafe {
         let mut token = 0;
@@ -32,8 +32,9 @@ pub(super) fn attach(engine: &Engine) -> Result<()> {
                             TEST.set(false);
                             PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))?;
                         }
-                        "test:125"|"test:150"|"test:175"|"test:200" => {
-                            controller.SetRasterizationScale(text[5..].parse::<f64>().unwrap()/100.)?;
+                        "test:125" | "test:150" | "test:175" | "test:200" => {
+                            controller
+                                .SetRasterizationScale(text[5..].parse::<f64>().unwrap() / 100.)?;
                             SetWindowPos(hwnd, None, 0, 0, 1040, 740, SWP_NOMOVE | SWP_NOZORDER)?;
                         }
                         "test:reset" => {
@@ -54,7 +55,7 @@ pub(super) fn attach(engine: &Engine) -> Result<()> {
         engine.view.add_NavigationCompleted(
             &NavigationCompletedEventHandler::create(Box::new(move |view, _| {
                 if let Some(view) = view {
-                    let url = start_page::source_url(&view)?;eprintln!("loaded {url}");
+                    let url = start_page::source_url(&view)?;
                     if settings::internal(&url) || url == crate::downloads::URL {
                         view.ExecuteScript(
                             &HSTRING::from(include_str!("settings_test.js")),
@@ -81,14 +82,27 @@ fn settings_flow() {
         assert_eq!(PathBuf::from(std::env::var_os("APPDATA").unwrap()), tmp);
         assert!(tmp.join("veyra-test-only").is_file());
         use windows::Win32::UI::HiDpi::*;
-        unsafe{SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).unwrap()};
+        unsafe {
+            SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).unwrap()
+        };
         let _apt = crate::app::Apartment::init().unwrap();
-        eprintln!("launching test window");
+
         TEST.set(true);
-        let restart=std::env::var("VEYRA_TEST_RESTART").unwrap()=="1";
-        window::run(if restart{settings::BOOKMARKS}else{settings::GENERAL}.into()).unwrap();
-        assert_eq!(crate::suggestions::suggest("firefox"),["https://example.org/firefox"]);
+        let restart = std::env::var("VEYRA_TEST_RESTART").unwrap() == "1";
+        window::run(
+            if restart {
+                settings::BOOKMARKS
+            } else {
+                settings::GENERAL
+            }
+            .into(),
+        )
+        .unwrap();
         assert!(!TEST.get(), "UI scenario failed");
+        assert_eq!(
+            crate::suggestions::suggest("firefox"),
+            ["https://example.org/firefox"]
+        );
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -116,32 +130,32 @@ fn settings_flow() {
     .unwrap();
     let places = rusqlite::Connection::open(ff.join("places.sqlite")).unwrap();
     places.execute_batch("CREATE TABLE moz_places(id,url);CREATE TABLE moz_historyvisits(place_id,visit_date);CREATE TABLE moz_bookmarks(id,parent,type,fk,title,position);INSERT INTO moz_places VALUES(1,'https://example.org/firefox');INSERT INTO moz_historyvisits VALUES(1,1700000000000000);INSERT INTO moz_bookmarks VALUES(1,0,2,NULL,'',0),(2,1,2,NULL,'Tools',0),(3,2,1,1,'Firefox test',0);").unwrap();
-    for restart in ["0","1"]{
-    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--ignored",
-            "--exact",
-            "engine::settings_test::settings_flow",
-            "--nocapture",
-        ])
-        .env("VEYRA_TEST_RESTART",restart)
-        .env("LOCALAPPDATA", root)
-        .env("APPDATA", root)
-        .env("VEYRA_UI_TEST_DIR", root)
-        .spawn()
-        .unwrap();
-    let start = std::time::Instant::now();
-    loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            assert!(status.success());
-            break;
+    for restart in ["0", "1"] {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "engine::settings_test::settings_flow",
+                "--nocapture",
+            ])
+            .env("VEYRA_TEST_RESTART", restart)
+            .env("LOCALAPPDATA", root)
+            .env("APPDATA", root)
+            .env("VEYRA_UI_TEST_DIR", root)
+            .spawn()
+            .unwrap();
+        let start = std::time::Instant::now();
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success());
+                break;
+            }
+            if start.elapsed().as_secs() > 45 {
+                let _ = child.kill();
+                panic!("UI timeout")
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        if start.elapsed().as_secs() > 45 {
-            let _ = child.kill();
-            panic!("UI timeout")
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
     }
     let json: serde_json::Value = serde_json::from_slice(&fs::read(prefs).unwrap()).unwrap();
     assert_eq!(json["visits"].as_array().unwrap().len(), 2);

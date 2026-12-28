@@ -18,15 +18,15 @@ Close Veyra before upgrading. Run the new installer over the same installation. 
 
 ## Beta features and limits
 
-Native Win32 tabs and navigation, light, dark, Veyra and system themes, optional session recovery, a customizable new tab page and local search suggestions, bookmark folders, downloads, site permissions and supported unpacked extensions. Private windows, history viewer and task manager remain unavailable. Bookmark folder nesting is unavailable.
+Native Win32 tabs and navigation, light, dark, Veyra and system themes, optional session recovery, a customizable new tab page and local search suggestions, bookmark folders, downloads, site permissions and supported unpacked extensions. Private windows and the task manager remain unavailable. Ctrl+H lists imported visits only. Bookmark folder nesting is unavailable.
 
-Use Settings → Данные to discover a profile or choose its folder, preview categories and confirm import. Supported sources include Chrome, Edge, Brave, compatible Opera layouts and Firefox. Folder paths are displayed as flat groups. The preview covers up to 20,000 bookmarks and the latest 50,000 visits. Search provider detection uses known Chromium templates only. Toolbar visibility requires an explicit preference. Tab import supports up to 20 HTTP(S) addresses from legacy Firefox sessionstore.js JSON. Opening them contacts those sites.
+Opening Settings → Данные automatically discovers local profiles and previews available categories. Select a profile, check categories and click Импортировать. Use Дополнительные параметры to choose a nonstandard folder. If the source database is locked, close that browser and refresh the list. Supported sources include Chrome, Edge, Brave, compatible Opera and Opera GX layouts and Firefox. Folder paths are displayed as flat groups. The preview covers up to 20,000 bookmarks and the latest 50,000 visits. Search provider detection uses known Chromium templates only. Toolbar visibility requires an explicit preference. Tab import supports up to 20 HTTP(S) addresses from legacy Firefox sessionstore.js JSON. Opening them contacts those sites.
 
 Downloads always ask for a destination and support filename and status filters. The installer registers HTTP, HTTPS, HTM and HTML for the current user. Choose Veyra in Windows Default apps from Advanced settings.
 
 General settings include GitHub Releases checks. Beta builds default to the Beta channel, which also includes newer stable releases. Stable excludes previews. Automatic checks run at most once per 24 hours and can be disabled. You can check manually, defer for a day or skip a version. Downloads require a click and installation requires separate confirmation. Save work before closing. A one-time session restore uses the usual URL privacy filters and cannot restore unsaved forms or running transfers.
 
-Enable session restoration under Settings → Основные. Use Главная to preview and save a background, clock, date, search field and quick links. Under Поиск, choose a provider or enter an HTTPS template containing one `%s` after the host. Local suggestions are opt-in. Use the arrow keys to select, Enter to open, Escape to dismiss and Shift+Delete to remove a history entry.
+Enable session restoration under Settings → Основные. Главная previews changes immediately and saves automatically after 250 ms of inactivity. Enter or leaving the numeric field commits clock size or dimming. Under Поиск, choose a provider or enter an HTTPS template containing one `%s` after the host. Local suggestions are opt-in. Use the arrow keys to select, Enter to open, Escape to dismiss and Shift+Delete to remove a recent suggestion. Clear imported visits from the privacy page.
 
 ## Controls
 

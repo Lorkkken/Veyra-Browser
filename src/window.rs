@@ -115,7 +115,11 @@ fn fail(error: Error) {
 
 pub fn show_error(error: &Error) {
     #[cfg(test)]
-    if std::env::var_os("VEYRA_UI_TEST_DIR").is_some(){eprintln!("window error {error}");unsafe{PostQuitMessage(1)};return}
+    if std::env::var_os("VEYRA_UI_TEST_DIR").is_some() {
+        eprintln!("window error {error}");
+        unsafe { PostQuitMessage(1) };
+        return;
+    }
     let text = HSTRING::from(error.to_string());
     unsafe {
         MessageBoxW(None, &text, TITLE, MB_OK | MB_ICONERROR);

@@ -16,7 +16,10 @@ pub const ABOUT: &str = "https://settings.veyra.invalid/about";
 pub const BOOKMARKS: &str = "https://settings.veyra.invalid/bookmarks";
 pub const EXTENSIONS: &str = "https://settings.veyra.invalid/extensions";
 pub fn internal(url: &str) -> bool {
-    matches!(url, GENERAL | VISITS | PRIVACY | BOOKMARKS | EXTENSIONS | ABOUT)
+    matches!(
+        url,
+        GENERAL | VISITS | PRIVACY | BOOKMARKS | EXTENSIONS | ABOUT
+    )
 }
 
 #[derive(Default, Clone, Copy, Serialize, Deserialize)]

@@ -25,7 +25,7 @@ fn action(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<usize> {
         (true, false, 0x44) if !shift => 21,
         (true, false, 0x42) if shift => 22,
         (true, false, 0x4A) => 20,
-        (true,false,0x48) if !shift=>23,
+        (true, false, 0x48) if !shift => 23,
         _ => return None,
     })
 }
@@ -98,7 +98,7 @@ pub fn run(hwnd: HWND, choice: usize) -> Result<()> {
         }
         22 => super::preferences::toggle_bar(hwnd),
         20 => super::download_ui::open_page(hwnd),
-        23=>pages::open(hwnd,usize::MAX,crate::settings::VISITS.into()),
+        23 => pages::open(hwnd, usize::MAX, crate::settings::VISITS.into()),
         _ => Ok(()),
     }
 }

@@ -14,7 +14,7 @@ function updateImport(){
   el('tabNotice').hidden=!categories.find(c=>c.dataset.category==='tabs').checked;
 }
 function importCommand(command){
-  if(command!=='Cancel'&&command!=='Folder')setBusy(true);
+  if(command!=='Cancel')setBusy(true);
   send('Import',{command});
 }
 function clearPreview(){
@@ -50,21 +50,22 @@ function selectBrowser(index){
 }
 function showImport(s){
   if(s.profiles){
-    const previous=profiles[Number(profileField.value)];
+    const previous=profileField.options.length?profiles[Number(profileField.value)]:null;
     profiles=s.profiles;
     scanMessages=s.messages||[];
-    const chosen=s.chosen??profiles.findIndex(p=>p.browser===previous?.browser&&p.name===previous.name);
+    const chosen=s.chosen??profiles.findIndex(p=>previous&&p.browser===previous.browser&&p.name===previous.name);
     const match=profiles[chosen]||profiles.find(p=>p.browser===browserField.value)||profiles[0];
     if(match)browserField.value=match.browser;
     for(const o of browserField.options){
       o.dataset.title??=o.textContent;
-      o.textContent=o.dataset.title+(profiles.some(p=>p.browser===o.value)?'':' · не найден');
+      const known=scanMessages.some(m=>m.startsWith(o.value+' —'));
+      o.textContent=o.dataset.title+(profiles.some(p=>p.browser===o.value)?'':known?' · нет профилей':' · не найден');
     }
     selectBrowser(chosen);
     return;
   }
   if(s.info){
-    if(Number(profileField.value)!==s.index)return;
+    if(Number(profileField.value)!==s.index){setBusy(false);return}
     const {categories:values}=s.info;
     available=s.info.available;
     for(const box of categories){

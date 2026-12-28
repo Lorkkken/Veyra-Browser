@@ -20,6 +20,22 @@ pub struct Profile {
     #[serde(skip)]
     pub path: PathBuf,
 }
+fn installed(browser: &str) -> bool {
+    let binary = match browser {
+        "Chrome" => r"Google\Chrome\Application\chrome.exe",
+        "Edge" => r"Microsoft\Edge\Application\msedge.exe",
+        "Brave" => r"BraveSoftware\Brave-Browser\Application\brave.exe",
+        "Firefox" => r"Mozilla Firefox\firefox.exe",
+        "Opera" => r"Opera\opera.exe",
+        "Opera GX" => r"Opera GX\opera.exe",
+        _ => return false,
+    };
+    ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .any(|dir| dir.join(binary).is_file() || dir.join("Programs").join(binary).is_file())
+}
 pub fn scan() -> (Vec<Profile>, Vec<String>) {
     let mut profiles = vec![];
     let mut messages = vec![];
@@ -30,6 +46,8 @@ pub fn scan() -> (Vec<Profile>, Vec<String>) {
         if let Err(e) = fs::read_dir(&root) {
             if e.kind() == std::io::ErrorKind::PermissionDenied {
                 messages.push(format!("{browser} — нет доступа к каталогу"))
+            } else if installed(browser) {
+                messages.push(format!("{browser} — браузер установлен, профиль не найден"))
             }
             continue;
         }
@@ -61,11 +79,13 @@ pub(super) fn discover(root: &Path, ff: bool) -> Vec<(String, PathBuf)> {
         }
     };
     if ff {
-        for file in ["profiles.ini", "installs.ini"] {
-            let ini = fs::read_to_string(root.join(file)).unwrap_or_default();
-            for block in ini.split('[').skip(1) {
+        let ini = fs::read_to_string(root.join("profiles.ini")).unwrap_or_default();
+        let installs = fs::read_to_string(root.join("installs.ini")).unwrap_or_default();
+        // Install sections can precede named profiles. Prefer the user-visible name.
+        for (contents, named) in [(&ini, true), (&ini, false), (&installs, false)] {
+            for block in contents.split('[').skip(1) {
                 let profile = block.starts_with("Profile");
-                if !profile && file == "profiles.ini" && !block.starts_with("Install") {
+                if profile != named {
                     continue;
                 }
                 let field = |key: &str| {

@@ -92,12 +92,17 @@ fn snapshot(path: &Path, cancel: &Cancel) -> Res<Connection> {
     check(cancel)?;
     let mut wal = path.as_os_str().to_owned();
     wal.push("-wal");
+    let mut journal = path.as_os_str().to_owned();
+    journal.push("-journal");
     let mut shm = path.as_os_str().to_owned();
     shm.push("-shm");
     // Prevent new writers while opening a quiescent WAL database without creating sidecars.
     let guard = fs::OpenOptions::new().read(true).share_mode(1).open(path);
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY;
-    let source = if guard.is_ok() && !Path::new(&wal).exists() {
+    let source = if guard.is_ok()
+        && !Path::new(&wal).try_exists().map_err(file_error)?
+        && !Path::new(&journal).try_exists().map_err(file_error)?
+    {
         let mut uri =
             reqwest::Url::from_file_path(path).map_err(|_| "Некорректный путь профиля")?;
         uri.set_query(Some("immutable=1"));
@@ -114,7 +119,9 @@ fn snapshot(path: &Path, cancel: &Cancel) -> Res<Connection> {
         .busy_timeout(std::time::Duration::from_millis(250))
         .map_err(sql_error)?;
     source.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN; SELECT count(*) FROM sqlite_schema;").map_err(sql_error)?;
-    let mut db = Connection::open_in_memory().map_err(sql_error)?;
+    // SQLite owns and removes the private temporary database. Large histories can spill
+    // out of the page cache without retaining the entire source database in memory.
+    let mut db = Connection::open("").map_err(sql_error)?;
     {
         let backup = Backup::new(&source, &mut db).map_err(sql_error)?;
         loop {
@@ -175,7 +182,9 @@ impl BrowserImportManager {
         let mut rows = q.query([]).map_err(sql_error)?;
         while let Some(row) = rows.next().map_err(sql_error)? {
             check(cancel)?;
-            let url: String = row.get(0).map_err(sql_error)?;
+            let Some(url) = row.get::<_, Option<String>>(0).map_err(sql_error)? else {
+                continue;
+            };
             if marks {
                 self.mark(
                     &url,
@@ -183,7 +192,9 @@ impl BrowserImportManager {
                     &row.get::<_, String>(2).unwrap_or_default(),
                 )
             } else if safe(&url) {
-                let time: i64 = row.get(1).map_err(sql_error)?;
+                let Some(time) = row.get::<_, Option<i64>>(1).map_err(sql_error)? else {
+                    continue;
+                };
                 if time > 0 {
                     self.visits.push((url, time))
                 }

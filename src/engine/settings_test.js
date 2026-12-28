@@ -15,6 +15,9 @@
    check(list.children.length===e.options.length&&list.firstChild.offsetHeight===32,'rows '+e.id);
    key(b,'ArrowDown');key(b,'ArrowUp');key(b,'Escape');
    check(b.getAttribute('aria-expanded')==='false','escape '+e.id);
+   b.click();key(b,'Tab');check(b.getAttribute('aria-expanded')==='false','tab '+e.id);
+   b.click();document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+   check(b.getAttribute('aria-expanded')==='false','outside '+e.id);
  }
  if(location.hostname.startsWith('downloads')){
    await menu($('select'));post('ok');return;
@@ -54,7 +57,7 @@
    for(const k of ['date','clock','twelve','show-search']){id(k).click();id(k).click()}
    change(id('color'),'#ab12cd');change(id('background'),'#313343');
    await pause(450);
-   check(Math.abs(top-size.getBoundingClientRect().top)<1&&scrollY===y&&document.activeElement===size&&!id('home').hidden,'focus or scroll at '+scale);
+   check(Math.abs(top-size.getBoundingClientRect().top)<1&&scrollY===y&&document.activeElement===size&&!id('home').hidden,JSON.stringify({scale,top,after:size.getBoundingClientRect().top,y,scrollY,focus:document.activeElement.id}));
    const n=size.closest('.v-slider').querySelector('input[type=number]');
    n.focus();n.value='999';n.blur();check(size.value==='96','clamp');
    n.focus();n.value='67';key(n,'Enter');check(size.value==='67','number');
@@ -88,5 +91,7 @@
     check(id('importResult').textContent.includes('посещений — '+count+'.'),browser+' '+id('importResult').textContent);
    }
  }
+ section('search');
+ check(id('provider').value==='Bing','search provider refresh');
  location.href='/privacy';
 })().catch(e=>chrome.webview.postMessage('test:'+e.message));
